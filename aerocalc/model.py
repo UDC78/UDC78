@@ -121,6 +121,8 @@ class Propulsion:
     power_kW: float = 120.0            # на двигатель (винтовой)
     prop_efficiency: float = 0.80
     prop_diameter: float = 1.9
+    placement: str = "tractor"         # винт: tractor — тянущий | pusher — толкающий (задний)
+    prop_rpm: float = 2500.0
     bsfc_kg_per_kWh: float = 0.28
     reverse_thrust_fraction: float = 0.0
     throttle_ratio: float = 1.07       # ТРДДФ: отношение θ0 перелома характеристики (Mattingly)
@@ -370,6 +372,8 @@ class Aircraft:
             err.append("propulsion.thrust_static_N должно быть > 0 для ТРДД")
         if p.type == "propeller" and p.power_kW <= 0:
             err.append("propulsion.power_kW должно быть > 0 для винтового самолёта")
+        if p.placement not in ("tractor", "pusher"):
+            err.append("propulsion.placement: tractor | pusher")
         if self.operations.certification not in ("CS-23", "CS-25", "MIL"):
             err.append("operations.certification: CS-23 | CS-25 | MIL")
         if self.operations.certification == "MIL" and self.operations.n_limit_pos <= 0:

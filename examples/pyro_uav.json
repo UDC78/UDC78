@@ -2,6 +2,22 @@
   "name": "Пиростарт БЛА UAV-T2 с направляющей ПУ",
   "description": "Старт с пусковой установки длиной 3 м, один пороховой ускоритель (заряд из 3 канальных шашек), сброс корпуса",
   "aircraft_file": "uav_twin_boom.json",
+  "engine": {
+    "type": "piston",
+    "placement": "pusher",
+    "power_kW": 28,
+    "rpm": 5000,
+    "prop_diameter_m": 0.76,
+    "prop_efficiency": 0.78,
+    "figure_of_merit": 0.65,
+    "rotation": "right",
+    "supercharged": false,
+    "critical_altitude_m": 3000,
+    "x_m": -0.95,
+    "z_m": 0.15,
+    "thrust_angle_deg": 0,
+    "slipstream_coverage": -1
+  },
   "launcher": {
     "rail_length_m": 3.0,
     "angle_deg": 15.0,
@@ -13,7 +29,8 @@
     "rail_overhang_m": 0.8,
     "rail_EI_Nm2": 1600000.0,
     "rail_W_m3": 4.5e-05,
-    "rail_sigma_allow_MPa": 240
+    "rail_sigma_allow_MPa": 240,
+    "rail_z_m": -0.5
   },
   "motor": {
     "mode": "grain",
@@ -43,15 +60,15 @@
     "case_mass_kg": 3.5,
     "case_mass_max_pressure_MPa": 12.0,
     "ignition_delay_s": 0.03,
-    "angle_deg": 12,
+    "angle_deg": 33,
     "offset_m": 0.0,
     "misalignment_deg": 0.0,
-    "x_from_cg_m": -0.3,
+    "x_from_cg_m": -0.5,
     "jettison_delay_s": 0.3,
     "case_cd": 0.9,
     "case_diameter_m": 0.12,
     "case_length_m": 0.6,
-    "z_from_cg_m": -0.25,
+    "z_from_cg_m": -0.325,
     "case_outer_diameter_m": 0.12,
     "case_wall_m": 0.003,
     "case_sigma_b_MPa": 600,
@@ -106,5 +123,23 @@
     "project": "UAV-T2 пусковая установка",
     "engineer": "Инженер-расчётчик",
     "revision": "A"
-  }
+  },
+  "sites": [
+    [
+      0,
+      -40
+    ],
+    [
+      0,
+      45
+    ],
+    [
+      1500,
+      35
+    ],
+    [
+      2000,
+      30
+    ]
+  ]
 }

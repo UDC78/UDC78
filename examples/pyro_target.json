@@ -115,7 +115,7 @@
       "T_ref_C": 20
     },
     "y_spacing_m": 0.24,
-    "z_from_cg_m": -0.12,
+    "z_from_cg_m": -0.04,
     "case_outer_diameter_m": 0.08,
     "case_wall_m": 0.0025,
     "case_sigma_b_MPa": 500,

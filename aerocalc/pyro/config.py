@@ -67,6 +67,30 @@ class AircraftData:
 
 
 @dataclass
+class Engine:
+    """Маршевый двигатель.
+
+    linear — тяга T0 + dT/dV·V из блока aircraft (engine_thrust_static_N, engine_thrust_slope_Ns_m);
+    piston — поршневой ДВС с воздушным винтом: мощность по высоте и температуре воздуха,
+    тяга винта по теории идеального пропеллера, реактивный момент, обдув оперения.
+    """
+    type: str = "linear"               # linear | piston
+    placement: str = "tractor"         # tractor — тянущий винт (спереди) | pusher — толкающий (сзади)
+    power_kW: float = 28.0             # взлётная мощность у земли (МСА)
+    rpm: float = 6000.0                # обороты винта
+    prop_diameter_m: float = 0.85
+    prop_efficiency: float = 0.78      # максимальный КПД винта в полёте
+    figure_of_merit: float = 0.65      # качество винта на месте (статическая тяга)
+    rotation: str = "right"            # right — по часовой стрелке, вид сзади | left
+    supercharged: bool = False         # наддув: взлётная мощность до critical_altitude_m
+    critical_altitude_m: float = 3000.0
+    x_m: float = 0.0                   # диск винта от ЦМ, + — вперёд (0 — ±0.45·длины по placement)
+    z_m: float = 0.0                   # ось винта над ЦМ
+    thrust_angle_deg: float = 0.0      # наклон оси винта вверх к оси самолёта
+    slipstream_coverage: float = -1.0  # доля обдува рулей струёй винта (−1 — тянущий 0.6, толкающий 0)
+
+
+@dataclass
 class Launcher:
     """Пусковая установка (направляющая)."""
     rail_length_m: float = 3.0         # 0 — безразбежный старт (ZLL)
@@ -76,6 +100,7 @@ class Launcher:
     mount_incidence_deg: float = 2.0   # угол оси самолёта к направляющей
     shoe_front_m: float = 0.25         # положение передней опоры (ползуна) от ЦМ, + — вперёд
     shoe_rear_m: float = -0.35         # положение задней опоры от ЦМ
+    rail_z_m: float = -0.3             # плоскость опор (направляющей) ниже ЦМ, связанные оси
     # прочность направляющей (0 — не проверять): консольный вылет за опорой ПУ
     rail_overhang_m: float = 0.0
     rail_EI_Nm2: float = 0.0
@@ -145,7 +170,7 @@ class Motor:
     offset_m: float = 0.0              # расстояние линии тяги от ЦМ (+ — кабрирующий момент)
     misalignment_deg: float = 0.0      # перекос вектора тяги (технологический)
     x_from_cg_m: float = -0.3          # положение ускорителя по оси от ЦМ (для смещения ЦМ)
-    z_from_cg_m: float = -0.25         # положение оси ускорителя по высоте от ЦМ (− — ниже)
+    z_from_cg_m: float = -0.064        # положение оси ускорителя по высоте от ЦМ (− — ниже)
     y_spacing_m: float = 0.0           # расстояние между ускорителями по размаху (2 шт. — ±y/2)
     misalignment_lat_deg: float = 0.0  # боковой перекос вектора тяги
     separation_speed_ms: float = 1.0   # скорость отталкивания корпуса при сбросе (вниз)
@@ -192,6 +217,7 @@ class Requirements:
     design_crosswind_ms: float = 7.0  # расчётный боковой ветер
     min_tail_clearance_m: float = 0.1  # мин. зазор струи / корпуса до оперения
     jet_safe_speed_ms: float = 20.0    # граница опасной зоны струи (скорость на оси)
+    min_prop_clearance_m: float = 0.05 # зазор винта до направляющей, земли, струи, корпуса
 
 
 @dataclass
@@ -217,6 +243,7 @@ class PyroConfig:
     description: str = ""
     aircraft_file: str = ""            # полная модель AeroCalc (заменяет блок aircraft)
     aircraft: AircraftData = field(default_factory=AircraftData)
+    engine: Engine = field(default_factory=Engine)
     launcher: Launcher = field(default_factory=Launcher)
     motor: Motor = field(default_factory=Motor)
     environment: Environment = field(default_factory=Environment)
@@ -287,6 +314,25 @@ class PyroConfig:
         for i, site in enumerate(self.sites):
             if not (isinstance(site, list) and len(site) == 2):
                 err.append(f"sites[{i}]: ожидается [высота, м; температура воздуха, °C]")
+        e = self.engine
+        if e.type not in ("linear", "piston"):
+            err.append("engine.type: linear | piston")
+        if e.placement not in ("tractor", "pusher"):
+            err.append("engine.placement: tractor | pusher")
+        if e.rotation not in ("right", "left"):
+            err.append("engine.rotation: right | left")
+        if e.type == "piston" and not (e.power_kW > 0 and e.rpm > 0 and e.prop_diameter_m > 0
+                                       and 0 < e.figure_of_merit <= 1 and 0 < e.prop_efficiency <= 1):
+            err.append("engine: power_kW, rpm, prop_diameter_m > 0; КПД и качество винта в (0, 1]")
+        if e.type == "piston" and e.x_m != 0 and (e.x_m > 0) != (e.placement == "tractor"):
+            warn.append(f"engine.x_m = {e.x_m} не соответствует размещению {e.placement}")
+        ga = math.radians(m.angle_deg)
+        geo = m.x_from_cg_m * math.sin(ga) - m.z_from_cg_m * math.cos(ga)
+        if abs(geo - m.offset_m) > 0.01 and (m.x_from_cg_m or m.z_from_cg_m):
+            need = math.degrees(math.atan2(m.z_from_cg_m, m.x_from_cg_m)) % 180 if m.x_from_cg_m else 90.0
+            warn.append(f"Линия тяги ускорителя по его положению (x = {m.x_from_cg_m:+.2f}, z = {m.z_from_cg_m:+.2f} м, "
+                        f"наклон {m.angle_deg:.0f}°) проходит в {1000 * geo:+.0f} мм от ЦМ, а motor.offset_m = "
+                        f"{1000 * m.offset_m:+.0f} мм; через ЦМ — при наклоне ≈ {need:.0f}°")
         if abs(m.angle_deg) > 45:
             warn.append(f"Большой наклон оси ускорителя {m.angle_deg}° — потеря продольной тяги")
         if err:
@@ -351,8 +397,16 @@ def config_from_aircraft(path) -> PyroConfig:
                   propellant_mass_kg=lc.propellant_mass_kg, case_mass_kg=lc.booster_case_mass_kg,
                   angle_deg=lc.booster_angle_deg, offset_m=lc.thrust_line_offset_m,
                   jettison_delay_s=lc.jettison_delay_s)
+    ga = math.radians(motor.angle_deg)
+    motor.z_from_cg_m = (motor.x_from_cg_m * math.sin(ga) - motor.offset_m) / math.cos(ga)
+    pr = ac.propulsion
+    eng = Engine()
+    if pr.type == "propeller":
+        eng = Engine(type="piston", placement=pr.placement, power_kW=pr.power_kW * pr.engines,
+                     rpm=pr.prop_rpm, prop_diameter_m=pr.prop_diameter * math.sqrt(pr.engines),
+                     prop_efficiency=pr.prop_efficiency)
     return PyroConfig(
-        name=f"Пиростарт: {ac.name}", aircraft=a,
+        name=f"Пиростарт: {ac.name}", aircraft=a, engine=eng,
         launcher=Launcher(rail_length_m=lc.rail_length_m, angle_deg=lc.rail_angle_deg, height_m=lc.rail_height_m,
                           friction=lc.rail_friction, mount_incidence_deg=lc.mount_incidence_deg),
         motor=motor, environment=Environment(altitude_m=ac.operations.field_elevation_m),

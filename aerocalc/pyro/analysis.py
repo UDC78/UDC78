@@ -11,8 +11,9 @@ import numpy as np
 from .. import __version__
 from ..units import G0, KT
 from .motor import motor_curve
-from .checks import case_strength, jet_zone, plume, rail_strength, separation
-from .sim import Simulator, case_trajectory
+from .checks import case_strength, jet_zone, plume, propeller, rail_strength, separation
+from .engine import EngineModel
+from .sim import Simulator, air_density, case_trajectory
 
 
 def _curve_json(c: dict) -> dict:
@@ -192,6 +193,18 @@ def run_pyro(cfg, quick: bool = False) -> dict:
                     **cfg.meta},
            "input": cfg.to_dict(), "warnings": warnings}
     nom = Simulator(cfg, nom_curve).run()
+    eng = EngineModel(cfg, air_density(env), env.altitude_m, cfg.aircraft.engine_on)
+    res["engine"] = eng.summary()
+    if eng.piston:
+        from ..atmosphere import isa
+        a_snd = math.sqrt(1.4 * 287.05 * (isa(env.altitude_m).T if env.air_temperature_C is None
+                                          else env.air_temperature_C + 273.15))
+        v_end = nom["end"]["V_kt"] * KT
+        m_tip = math.hypot(eng.omega * cfg.engine.prop_diameter_m / 2, v_end) / a_snd
+        res["engine"]["tip_mach"] = m_tip
+        if m_tip > 0.85:
+            warnings.append(f"Число Маха конца лопасти винта {m_tip:.2f} > 0.85 — волновые потери и шум; "
+                            "уменьшите обороты или диаметр винта")
     res["motor"] = {"nominal": _curve_json(nom_curve), "count": cfg.motor.count,
                     "total_impulse_Ns": nom_curve["impulse_Ns"] * cfg.motor.count,
                     "total_propellant_kg": nom_curve["propellant_kg"] * cfg.motor.count}
@@ -219,7 +232,7 @@ def run_pyro(cfg, quick: bool = False) -> dict:
                       "V_burnout_kt": r["burnout"]["V_kt"], "V_burnout_over_VS": r["burnout"]["V_over_VS"],
                       "n_x_max": r["n_x_max"], "alpha_max_deg": r["alpha_max_deg"], "min_height_m": r["min_height_m"],
                       "failed": [x["name"] for x in r["checks"] if not x["ok"]], "notes": c["notes"],
-                      "history": {k: r["history"][k] for k in ("t", "x", "V", "z", "nx", "Tb")}})
+                      "history": {k: r["history"][k] for k in ("t", "x", "V", "z", "nx", "Tb", "theta", "phase")}})
         for n_ in c["notes"]:
             if n_ not in warnings:
                 warnings.append(f"T = {T:.0f} °C: {n_}")
@@ -316,7 +329,10 @@ def run_pyro(cfg, quick: bool = False) -> dict:
         c2 = _with(_with(cfg, "environment.altitude_m", float(alt)), "environment.air_temperature_C", float(Ta))
         cu = motor_curve(cfg.motor, float(Ta), float(alt))
         r = Simulator(c2, cu).run(dt=0.006, history=False)
+        e2 = EngineModel(c2, r["air_density"], float(alt), cfg.aircraft.engine_on)
         sites.append({"altitude_m": alt, "air_T_C": Ta, "rho": r["air_density"], "VS_kt": r["VS_kt"],
+                      "engine_T_static_N": e2.T_static, "engine_power_kW": e2.P / 1000 if e2.piston else None,
+                      "engine_curve": e2.summary()["thrust_curve"],
                       "V_burnout_over_VS": r["burnout"]["V_over_VS"], "n_x_max": r["n_x_max"],
                       "min_height_m": r["min_height_m"], "alpha_max_deg": r["alpha_max_deg"], "ok": r["ok"],
                       "failed": [x["name"] for x in r["checks"] if not x["ok"]]})
@@ -329,7 +345,10 @@ def run_pyro(cfg, quick: bool = False) -> dict:
     hot = curves[T_hot]
     res["checks"] = {"case_strength": case_strength(cfg, curves, cfg.dispersion.thrust_pct),
                      "plume": plume(cfg, nom_curve), "jet_zone": jet_zone(cfg, hot),
-                     "separation": separation(cfg, nom), "rail": rail_strength(cfg, nom)}
+                     "separation": separation(cfg, nom), "rail": rail_strength(cfg, nom),
+                     "propeller": propeller(cfg, [{"label": f"номинал {T0:.0f} °C", "history": nom["history"]}]
+                                            + [{"label": f"заряд {x['T_C']:.0f} °C", "history": x["history"]}
+                                               for x in temps])}
     res["design_chart"] = design_chart(cfg, nom_curve, 9 if quick else 13)
     # статистика
     if quick:
@@ -387,6 +406,17 @@ def run_pyro(cfg, quick: bool = False) -> dict:
     if ck["separation"]:
         concl.append((f"Сброшенный корпус проходит мимо оперения (зазор {ck['separation']['min_clearance_m']:.2f} м)",
                       ck["separation"]["ok"]))
+    pp = ck["propeller"]
+    if pp:
+        rc = pp["rail_clearance_m"]
+        concl.append((f"Винт не касается направляющей и земли (зазор "
+                      f"{'—' if rc is None else f'{rc:.2f}'} / {pp['ground_clearance_m']:.2f} м)", pp["ok"]))
+        if ck["plume"].get("prop", {}).get("applicable"):
+            concl.append((f"Струя ускорителя не попадает в винт (зазор {ck['plume']['prop']['clearance_m']:.2f} м)",
+                          ck["plume"]["prop"]["ok"]))
+        if ck["separation"] and ck["separation"].get("prop"):
+            concl.append((f"Сброшенный корпус проходит мимо винта (зазор "
+                          f"{ck['separation']['prop']['min_clearance_m']:.2f} м)", ck["separation"]["prop"]["ok"]))
     if ck["rail"]:
         concl.append((f"Прочность и жёсткость направляющей (σ = {ck['rail']['stress_MPa']:.0f} МПа)", ck["rail"]["ok"]))
     if res["required"]["found"]:
@@ -404,11 +434,19 @@ def run_pyro(cfg, quick: bool = False) -> dict:
     return jsonable(res)
 
 
+def _engine_txt(e: dict) -> str:
+    if e["type"] == "piston":
+        pl = "толкающий" if e["placement"] == "pusher" else "тянущий"
+        return f"ДВС {e['power_kW']:.0f} кВт, {pl} винт, тяга на месте {e['T_static_N']:.0f} Н"
+    return f"тяга на месте {e['T_static_N']:.0f} Н" if e["T_static_N"] > 0 else "выключен"
+
+
 def _summary(r) -> dict:
     n = r["nominal"]
     s = {"Итог": {"ok": "СТАРТ ОБЕСПЕЧЕН", "fail": "ТРЕБУЕТСЯ ДОРАБОТКА",
                   "unconfirmed": "ОБЕСПЕЧЕН, НЕ ПОДТВЕРЖДЁН СТАТИСТИКОЙ"}[r["status"]],
          "Стартовая масса, кг": n["launch_mass_kg"],
+         "Маршевый двигатель": _engine_txt(r["engine"]),
          "Суммарный импульс, Н·с": r["motor"]["total_impulse_Ns"],
          "Масса топлива, кг": r["motor"]["total_propellant_kg"],
          "Скорость схода, kt (V/VS)": f"{n['exit']['V_kt']:.1f} ({n['exit']['V_over_VS']:.2f})",

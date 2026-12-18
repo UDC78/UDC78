@@ -22,6 +22,7 @@ import numpy as np
 
 from ..atmosphere import isa
 from ..units import G0, KT
+from .engine import EngineModel
 from .motor import BoosterSet
 
 COLS = ["t", "x", "z", "V", "Va", "theta", "alpha", "gamma", "nx", "nz", "de", "mass", "Tb", "Te", "q",
@@ -66,6 +67,7 @@ class Simulator:
             scales[1] *= 1 - imb / 2
         self.th = BoosterSet(curve, n, thrust_scale, time_scale, scales, o.get("delays"), ys)
         self.engine_on = o.get("engine_on", a.engine_on)
+        self.eng = EngineModel(cfg, self.rho, env.altitude_m, self.engine_on)
         self.m_ac = a.mass_kg * o.get("mass_factor", 1.0)
         self.m_case = m.case_mass_kg * n
         self.S, self.c, self.b = a.wing_area_m2, a.mac_m, a.span_m
@@ -126,14 +128,15 @@ class Simulator:
             cd += 1.2 * math.sin(abs(al) - self.a_st) ** 2
         L, D = qd * self.S * cl, qd * self.S * cd
         Tb = self.th(t) * math.cos(self.mis_lat)
-        Te = max(a.engine_thrust_static_N + a.engine_thrust_slope_Ns_m * Va, 0.0) if self.engine_on else 0.0
+        Te = self.eng.thrust(Va)
         bt = th + self.b_ang
-        Fx = -D * math.cos(gam) - L * math.sin(gam) + Tb * math.cos(bt) + Te * math.cos(th)
-        Fz = -D * math.sin(gam) + L * math.cos(gam) + Tb * math.sin(bt) + Te * math.sin(th)
+        et = th + self.eng.tau
+        Fx = -D * math.cos(gam) - L * math.sin(gam) + Tb * math.cos(bt) + Te * math.cos(et)
+        Fz = -D * math.sin(gam) + L * math.cos(gam) + Tb * math.sin(bt) + Te * math.sin(et)
         _, dx, _ = self.mass_state(t)
         Cm = self.Cm0 + self.cma * al + a.Cm_q * q * self.c / (2 * max(Va, 1.0)) + a.Cm_de * de - cl * dx / self.c
         My = qd * self.S * self.c * Cm + Tb * (self.offset + math.sin(self.mis) * m.x_from_cg_m) \
-            + Te * a.engine_offset_m
+            + self.eng.pitch_moment(Te) + self.eng.slipstream_dq(Te) * self.S * self.c * a.Cm_de * de
         return Fx, Fz, My, {"Va": Va, "gamma": gam, "alpha": al, "Tb": Tb, "Te": Te, "CL": cl, "qd": qd}
 
     def lateral(self, t, y, u, Va, qd, th, engaged):
@@ -156,7 +159,9 @@ class Simulator:
         Y = qd * self.S * (a.CY_beta * bc + a.CY_dr * dr) + Fy_t
         L = qd * self.S * self.b * (a.Cl_beta * bc + a.Cl_p * p * b2v + a.Cl_r * r * b2v + a.Cl_da * da + a.Cl_dr * dr)
         N = qd * self.S * self.b * (a.Cn_beta * bc + a.Cn_p * p * b2v + a.Cn_r * r * b2v + a.Cn_da * da
-                                     + a.Cn_dr * dr) + self.th.yaw_moment(t) + self.m.x_from_cg_m * Fy_t
+                                     + a.Cn_dr * dr) + self.th.yaw_moment(t) + self.m.x_from_cg_m * Fy_t \
+            + self.eng.slipstream_dq(self.eng.thrust(Va)) * self.S * self.b * a.Cn_dr * dr
+        L += self.eng.roll_moment()
         M, _, _ = self.mass_state(t)
         cth = max(math.cos(th), 0.2)
         dv = Y / M + G0 * cth * math.sin(phi) - u * r

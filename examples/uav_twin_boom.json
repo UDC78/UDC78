@@ -57,7 +57,9 @@
     "power_kW": 28,
     "prop_efficiency": 0.75,
     "prop_diameter": 0.85,
-    "bsfc_kg_per_kWh": 0.36
+    "bsfc_kg_per_kWh": 0.36,
+    "placement": "pusher",
+    "prop_rpm": 5000
   },
   "mass": {
     "mtow": 180,

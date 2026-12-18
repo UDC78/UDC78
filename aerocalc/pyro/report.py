@@ -196,6 +196,26 @@ def fig_lateral(r):
     return fig
 
 
+def fig_engine(r):
+    e = r["engine"]
+    fig, ax = _fig("Маршевый двигатель: располагаемая тяга по скорости")
+    c = np.array(e["thrust_curve"])
+    ax.plot(c[:, 0], c[:, 1], lw=2.2, color=C[0], label="расчётная площадка")
+    for i, x in enumerate(r["sites"]):
+        c = np.array(x["engine_curve"])
+        ax.plot(c[:, 0], c[:, 1], lw=1, ls="--", color=C[(i + 1) % len(C)],
+                label=f"H = {x['altitude_m']:.0f} м, {x['air_T_C']:.0f} °C")
+    n = r["nominal"]
+    for v, lab in ((n["exit"]["V_kt"] * KT, "сход"), (n["burnout"]["V_kt"] * KT, "выгорание")):
+        ax.axvline(v, color="#999", lw=0.8, ls=":")
+        ax.text(v, ax.get_ylim()[1] * 0.97, " " + lab, fontsize=7, va="top")
+    ax.set_xlabel("V, м/с")
+    ax.set_ylabel("Тяга, Н")
+    ax.set_ylim(bottom=0)
+    ax.legend(fontsize=7)
+    return fig
+
+
 def fig_separation(r):
     ck = r["checks"]
     a = r["input"]["aircraft"]
@@ -208,9 +228,13 @@ def fig_separation(r):
     xc, zc, L = mo["x_from_cg_m"], mo["z_from_cg_m"], mo["case_length_m"]
     ax.plot([xc - L / 2 * np.cos(ang), xc + L / 2 * np.cos(ang)], [zc - L / 2 * np.sin(ang), zc + L / 2 * np.sin(ang)],
             color="#6c8893", lw=6, solid_capstyle="butt", label="ускоритель")
+    e = r["engine"]
+    if e["type"] == "piston":
+        R = r["input"]["engine"]["prop_diameter_m"] / 2
+        ax.plot([e["x_m"]] * 2, [e["z_m"] - R, e["z_m"] + R], color="#7a3fb0", lw=3, label="диск винта")
     pl = ck["plume"]
-    if pl.get("applicable"):
-        s_ = max(pl["axial_distance_m"] * 1.4, 1.0)
+    if pl.get("applicable") or pl.get("prop", {}).get("applicable"):
+        s_ = max(pl.get("axial_distance_m", 0.0) * 1.4, 1.0)
         tg = np.tan(np.radians(pl["half_angle_deg"]))
         ux, uz = -np.cos(ang), -np.sin(ang)
         nx_, nz_ = -uz, ux
@@ -224,7 +248,7 @@ def fig_separation(r):
         p = np.array(sp["path_body"])
         p = p[p[:, 1] >= a["tail_x_m"] - 1.0]
         ax.plot(p[:, 1], p[:, 2], color=C[0], lw=1.2, label="центр сброшенного корпуса")
-    x0 = a["tail_x_m"] - 1.0
+    x0 = min(a["tail_x_m"], e.get("x_m") or 0.0) - 1.0
     ax.set_xlim(x0, 0.4)
     ax.set_ylim(-0.5 * (0.4 - x0), 0.25 * (0.4 - x0))
     ax.set_aspect("equal")
@@ -264,7 +288,7 @@ def build_pyro_html(r: dict) -> str:
         ["CLα, 1/рад / α0, ° / CLmax", f"{a['CL_alpha']:.2f} / {a['alpha0_deg']:.1f} / {a['CLmax']:.2f}"],
         ["CD0 / k", f"{a['CD0']:.4f} / {a['k_induced']:.4f}"],
         ["Cmα / Cmq / Cmδв, 1/рад", f"{a['Cm_alpha']:.3f} / {a['Cm_q']:.2f} / {a['Cm_de']:.3f}"],
-        ["Маршевый двигатель: статическая тяга, Н", a["engine_thrust_static_N"] if a["engine_on"] else "выключен"],
+        ["Маршевый двигатель", html.escape(r["summary"]["Маршевый двигатель"])],
         ["Направляющая: длина, м / угол, °", f"{ln['rail_length_m']:.2f} / {ln['angle_deg']:.1f}"],
         ["Высота среза, м / трение / угол установки, °",
          f"{ln['height_m']:.2f} / {ln['friction']:.2f} / {ln['mount_incidence_deg']:.1f}"],
@@ -320,6 +344,31 @@ def build_pyro_html(r: dict) -> str:
                          ["Не выше допустимого давления (MEOP)", "—" if cs["meop_ok"] is None else
                           ("да" if cs["meop_ok"] else "НЕТ")]],
                         ["Параметр", "Значение"]))
+
+    e = r["engine"]
+    if e["type"] == "piston":
+        ei = inp["engine"]
+        s.append("<h2>Маршевый двигатель (ДВС с воздушным винтом)</h2>")
+        s.append(f"<p>Винт {'толкающий (за ЦМ)' if ei['placement'] == 'pusher' else 'тянущий (перед ЦМ)'}. "
+                 "Мощность — по плотности воздуха (Гагг–Феррар"
+                 f"{', с наддувом до ' + str(int(ei['critical_altitude_m'])) + ' м' if ei['supercharged'] else ''}), "
+                 "тяга — по теории идеального винта от качества на месте к КПД в полёте. Двигатель на "
+                 "взлётном режиме с начала движения.</p>")
+        s.append(_table([
+            ["Мощность взлётная / на площадке, кВт", f"{ei['power_kW']:.1f} / {e['power_kW']:.1f}"],
+            ["Винт: диаметр, м / обороты, об/мин / вращение",
+             f"{ei['prop_diameter_m']:.2f} / {ei['rpm']:.0f} / {'правое' if ei['rotation'] == 'right' else 'левое'}"],
+            ["Окружная скорость / М конца лопасти", f"{e['tip_speed_ms']:.0f} м/с / {e.get('tip_mach', 0):.2f}"],
+            ["Тяга на месте, Н (тяговооружённость)",
+             f"{e['T_static_N']:.0f} ({e['T_static_N'] / (9.80665 * n['launch_mass_kg']):.2f})"],
+            ["Положение диска от ЦМ: x / z, м", f"{e['x_m']:+.2f} / {e['z_m']:+.2f}"],
+            ["Реактивный момент винта, Н·м", f"{e['torque_Nm']:.1f} (крен {'влево' if e['roll_moment_Nm'] < 0 else 'вправо'})"],
+            ["Обдув рулей струёй винта: доля / Δq на месте, Па",
+             f"{e['slipstream_coverage']:.2f} / {e['slipstream_dq_static_Pa']:.0f}"],
+        ], ["Параметр", "Значение"]))
+        s.append(_table([[x["altitude_m"], x["air_T_C"], x["engine_power_kW"], x["engine_T_static_N"]] for x in r["sites"]],
+                        ["H, м", "t возд., °C", "Мощность, кВт", "Тяга на месте, Н"]))
+        s.append(_img(fig_engine(r)))
 
     s.append("<h2>Номинальный старт</h2>")
     s.append(_table([[c["name"], "да" if c["ok"] else "НЕТ", c["value"]] for c in n["checks"]],
@@ -454,7 +503,8 @@ def build_pyro_html(r: dict) -> str:
                         ["Параметр", "Среднее", "σ", "Мин", "1 %", "99 %", "Макс"]))
         s.append(_img(fig_mc(r)))
     ck = r["checks"]
-    s.append("<h2>Струя ускорителя и отделение корпуса</h2>")
+    s.append("<h2>Струя ускорителя и отделение корпуса" + (", воздушный винт" if r["engine"]["type"] == "piston" else "")
+             + "</h2>")
     pl, sp, jz = ck["plume"], ck["separation"], ck["jet_zone"]
     rows = []
     if pl.get("applicable"):
@@ -462,6 +512,24 @@ def build_pyro_html(r: dict) -> str:
                  ["Диаметр среза сопла, мм / полуугол струи, °", f"{1000 * pl['nozzle_exit_d_m']:.0f} / {pl['half_angle_deg']:.0f}"]]
     else:
         rows.append(["Струя и оперение", pl.get("note", "")])
+    pp = ck.get("propeller")
+    if pl.get("prop"):
+        q = pl["prop"]
+        if q.get("applicable"):
+            rows.append(["Зазор от границы струи до диска винта, м (треб.)",
+                         f"{q['clearance_m']:.2f} ({q['required_m']:.2f})"])
+        else:
+            rows.append(["Струя и винт", q["note"]])
+        rows.append(["Зазор от корпуса ускорителя до диска винта, м", q["booster_body_clearance_m"]])
+    if pp:
+        rc = pp["rail_clearance_m"]
+        rows += [["Зазор винта до направляющей: в покое / мин. на старте, м",
+                  f"{pp['static_rail_clearance_m']:.2f} / {'—' if rc is None else f'{rc:.2f}'}"
+                  + ("" if rc is None else f" ({pp['rail_case']}, t = {pp['rail_t_s']:.2f} с)")],
+                 ["Мин. высота конца лопасти над землёй, м", f"{pp['ground_clearance_m']:.2f} ({pp['ground_case']})"]]
+    if sp and sp.get("prop"):
+        rows.append(["Мин. зазор сброшенного корпуса до диска винта, м (треб.)",
+                     f"{sp['prop']['min_clearance_m']:.2f} ({sp['prop']['required_m']:.2f})"])
     if sp:
         rows += [["Мин. зазор сброшенного корпуса до ГО, м (треб.)", f"{sp['min_clearance_m']:.2f} ({sp['required_m']:.2f})"],
                  ["Время после сброса, с", sp["t_min_s"]], ["Скорость отталкивания, м/с", sp["separation_speed_ms"]]]

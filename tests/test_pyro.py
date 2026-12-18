@@ -268,3 +268,74 @@ def test_plume_hits_low_tail():
     ang = math.radians(m.angle_deg)
     a.tail_z_m = m.z_from_cg_m + (a.tail_x_m - m.x_from_cg_m) * math.tan(ang)
     assert not plume(cfg, c)["ok"]
+
+
+# ---------------------------------------------------------------- ДВС и толкающий винт
+
+def _uav():
+    return PyroConfig.load(EX / "pyro_uav.json")
+
+
+def test_piston_engine_model():
+    from aerocalc.pyro.engine import EngineModel
+    cfg = _uav()
+    e = cfg.engine
+    m = EngineModel(cfg, 1.225, 0.0)
+    A = math.pi * e.prop_diameter_m ** 2 / 4
+    # статическая тяга идеального винта: T = (FM·P)^(2/3)·(2ρA)^(1/3)
+    assert m.T_static == pytest.approx((e.figure_of_merit * e.power_kW * 1e3) ** (2 / 3) * (2 * 1.225 * A) ** (1 / 3),
+                                       rel=1e-3)
+    assert m.thrust(40) < m.thrust(20) < m.T_static
+    assert m.thrust(60) * 60 < e.prop_efficiency * e.power_kW * 1e3       # КПД не выше заданного
+    # высота: Гагг–Феррар; наддув сохраняет мощность до высоты границы
+    hi = EngineModel(cfg, 0.909, 3000.0)
+    assert hi.P == pytest.approx(1e3 * e.power_kW * (1.132 * 0.909 / 1.225 - 0.132))
+    e.supercharged = True
+    assert EngineModel(cfg, 0.909, 3000.0).P == pytest.approx(1e3 * e.power_kW)
+    # реактивный момент: правое вращение — крен влево
+    assert m.roll_moment() == pytest.approx(-e.power_kW * 1e3 / (e.rpm * 2 * math.pi / 60))
+    # ось винта над ЦМ — пикирующий момент; толкающий винт рули не обдувает
+    assert m.pitch_moment(100.0) < 0 and m.slipstream_dq(500.0) == 0
+    e.placement, e.x_m = "tractor", 1.0
+    assert EngineModel(cfg, 1.225, 0.0).slipstream_dq(500.0) == pytest.approx(0.6 * 500 / A)
+
+
+def test_prop_torque_rolls_aircraft():
+    cfg = _uav()
+    c = motor_curve(cfg.motor, 15)
+    r = Simulator(cfg, c).run()
+    assert min(r["history"]["phi"]) < -0.2                 # без ветра крен только от реактивного момента
+    cfg.engine.rotation = "left"
+    r2 = Simulator(cfg, c).run()
+    assert max(r2["history"]["phi"]) == pytest.approx(-min(r["history"]["phi"]), rel=0.05)
+
+
+def test_pusher_prop_clearances():
+    from aerocalc.pyro.checks import plume, propeller
+    cfg = _uav()
+    c = motor_curve(cfg.motor, 15)
+    hist = Simulator(cfg, c).run()["history"]
+    pp = propeller(cfg, [{"label": "n", "history": hist}])
+    assert pp["ok"] and pp["rail_clearance_m"] <= pp["static_rail_clearance_m"] + 1e-9
+    pl = plume(cfg, c)
+    assert pl["prop"]["ok"]
+    # большой винт задевает направляющую
+    cfg.engine.prop_diameter_m = 1.4
+    assert not propeller(cfg, [{"label": "n", "history": hist}])["ok"]
+    # ускоритель под фюзеляжем с малым наклоном: струя проходит через диск толкающего винта
+    cfg = _uav()
+    cfg.motor.angle_deg, cfg.motor.x_from_cg_m, cfg.motor.z_from_cg_m = 12.0, -0.3, -0.064
+    assert not plume(cfg, c)["prop"]["ok"]
+
+
+def test_engine_validation_and_init():
+    from aerocalc.pyro.config import config_from_aircraft
+    cfg = config_from_aircraft(EX / "uav_twin_boom.json")
+    assert cfg.engine.type == "piston" and cfg.engine.placement == "pusher" and cfg.validate() == []
+    d = cfg.to_dict()
+    d["engine"]["placement"] = "rear"
+    with pytest.raises(ValueError):
+        PyroConfig.from_dict(d).validate()
+    d["engine"]["placement"] = "pusher"
+    d["motor"]["offset_m"] = 0.05
+    assert any("Линия тяги" in w for w in PyroConfig.from_dict(d).validate())
