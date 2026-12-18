@@ -4,12 +4,16 @@
   GET  /health
   GET  /api/examples                      — список шаблонов самолётов
   POST /api/analyze[?format=html]         — тело: JSON самолёта → результаты/отчёт
+  POST /api/flow[?alpha=4&alpha=8]        — тело: JSON самолёта → 3D-просмотр обтекания (HTML)
+  POST /api/model-info?format=stl&units=mm — тело: 3D-модель (base64 в поле data) → характеристики
+  3D-модели в блоке components передаются только в поле data (base64), пути к файлам запрещены.
   GET  /api/projects                      — список проектов
   POST /api/projects                      — {"name", "client", "template"|"aircraft"}
   GET  /api/projects/<id>                 — карточка проекта
   POST /api/projects/<id>/run             — выполнить расчёт
   POST /api/projects/<id>/status          — {"status": "..."}
   GET  /api/projects/<id>/report          — HTML-отчёт последнего расчёта
+  GET  /api/projects/<id>/viewer          — 3D-просмотр обтекания последнего расчёта
 Авторизация: если задана переменная AEROCALC_API_KEY, требуется заголовок X-API-Key.
 """
 from __future__ import annotations
@@ -28,7 +32,16 @@ from .model import Aircraft
 from .report import build_html
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
-MAX_BODY = 2 * 1024 * 1024
+MAX_BODY = 25 * 1024 * 1024
+
+
+def _aircraft_from_body(body: dict) -> Aircraft:
+    ac = Aircraft.from_dict(body)
+    for c in ac.components:
+        if c.file:
+            raise ValueError("components: через API передавайте 3D-модель в поле data (base64), не file")
+    ac.validate()
+    return ac
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,8 +87,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"status": "ok", "version": __version__})
             if method == "GET" and parts == ["api", "examples"]:
                 return self._send(200, sorted(p.stem for p in EXAMPLES.glob("*.json")))
+            if method == "POST" and parts == ["api", "flow"]:
+                from .viewer import build_viewer_html, viewer_payload
+                from .flow3d import flow_analysis
+                ac = _aircraft_from_body(self._body())
+                alphas = [float(x) for x in q.get("alpha", [])][:4] or None
+                fl = flow_analysis(ac, alphas=alphas)
+                return self._send(200, build_viewer_html(viewer_payload(ac, fl)), "text/html; charset=utf-8")
+            if method == "POST" and parts == ["api", "model-info"]:
+                from .mesh import load_mesh_base64
+                b = self._body()
+                m = load_mesh_base64(b["data"], q.get("format", [b.get("format", "stl")])[0],
+                                     b.get("name", "model"), q.get("units", [b.get("units", "m")])[0])
+                return self._send(200, m.properties(0))
             if method == "POST" and parts == ["api", "analyze"]:
-                ac = Aircraft.from_dict(self._body())
+                ac = _aircraft_from_body(self._body())
                 res = run_analysis(ac)
                 if q.get("format", [""])[0] == "html":
                     return self._send(200, build_html(res), "text/html; charset=utf-8")
@@ -98,11 +124,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, projects.run_project(pid, self.root))
                 if parts[3:] == ["status"] and method == "POST":
                     return self._send(200, projects.set_status(pid, self._body()["status"], self.root))
-                if parts[3:] == ["report"] and method == "GET":
+                if parts[3:] in (["report"], ["viewer"]) and method == "GET":
                     d = projects.latest_run_dir(pid, self.root)
-                    if d is None:
+                    f = d / f"{parts[3]}.html" if d is not None else None
+                    if f is None or not f.exists():
                         return self._send(404, {"error": "расчётов ещё нет"})
-                    return self._send(200, (d / "report.html").read_bytes(), "text/html; charset=utf-8")
+                    return self._send(200, f.read_bytes(), "text/html; charset=utf-8")
             return self._send(404, {"error": "не найдено"})
         except FileNotFoundError as e:
             return self._send(404, {"error": str(e)})

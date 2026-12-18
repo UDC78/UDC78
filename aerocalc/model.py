@@ -5,7 +5,7 @@ import json
 import math
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any, get_args, get_origin, get_type_hints
 
 
 @dataclass
@@ -241,6 +241,26 @@ class Meta:
 
 
 @dataclass
+class Component:
+    """Дополнительный элемент из 3D-модели (STL/OBJ): подвесной бак, контейнер, антенна, обтекатель,
+    либо произвольная модель для визуализации.
+    kind: store — подвесной груз (Q = 1.3…1.5), body — элемент планера, visual — только показ."""
+    name: str = "Элемент"
+    file: str = ""                     # путь к STL/OBJ (относительно JSON самолёта)
+    data: str = ""                     # либо содержимое файла в base64 (REST API)
+    format: str = ""                   # stl | obj (по расширению файла, если не задано)
+    units: str = "m"                   # m | mm | cm | in | ft — единицы модели
+    position: list = field(default_factory=lambda: [0.0, 0.0, 0.0])     # м, связанная СК самолёта
+    rotation_deg: list = field(default_factory=lambda: [0.0, 0.0, 0.0])  # вокруг x, y, z
+    scale: float = 1.0
+    mirror_y: bool = False             # добавить симметричный элемент на левой консоли
+    kind: str = "store"
+    flow: bool = True                  # учитывать в 3D-расчёте обтекания (панельный метод)
+    drag: bool = True                  # добавлять к CD0
+    interference: float = 1.3          # коэффициент интерференции Q (Raymer)
+
+
+@dataclass
 class Aircraft:
     name: str = "Aircraft"
     description: str = ""
@@ -260,6 +280,7 @@ class Aircraft:
     mission: Mission = field(default_factory=Mission)
     fatigue: Fatigue = field(default_factory=Fatigue)
     weights: Weights = field(default_factory=Weights)
+    components: list[Component] = field(default_factory=list)
     meta: Meta = field(default_factory=Meta)
 
     # --- сериализация -------------------------------------------------
@@ -270,7 +291,9 @@ class Aircraft:
     @classmethod
     def load(cls, path: str | Path) -> "Aircraft":
         with open(path, encoding="utf-8") as f:
-            return cls.from_dict(json.load(f))
+            ac = cls.from_dict(json.load(f))
+        ac._base_dir = str(Path(path).resolve().parent)      # для относительных путей 3D-моделей
+        return ac
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -300,6 +323,15 @@ class Aircraft:
             err.append("operations.certification: CS-23 | CS-25 | MIL")
         if self.operations.certification == "MIL" and self.operations.n_limit_pos <= 0:
             err.append("для MIL задайте operations.n_limit_pos")
+        for i, c in enumerate(self.components):
+            if c.kind not in ("store", "body", "visual"):
+                err.append(f"components[{i}].kind: store | body | visual")
+            if not (c.file or c.data):
+                err.append(f"components[{i}]: задайте file (STL/OBJ) или data (base64)")
+            if len(c.position) != 3 or len(c.rotation_deg) != 3:
+                err.append(f"components[{i}]: position и rotation_deg — по 3 числа")
+            if not c.scale > 0:
+                err.append(f"components[{i}].scale должно быть > 0")
         if err:
             raise ValueError("; ".join(err))
         if m.mlw > m.mtow:
@@ -329,6 +361,10 @@ def _build(cls, data: Any, path: str):
         t = hints[k]
         if is_dataclass(t):
             kwargs[k] = _build(t, v, f"{path}.{k}")
+        elif get_origin(t) is list and get_args(t) and is_dataclass(get_args(t)[0]):
+            if not isinstance(v, list):
+                raise ValueError(f"{path}.{k}: ожидается список")
+            kwargs[k] = [_build(get_args(t)[0], x, f"{path}.{k}[{i}]") for i, x in enumerate(v)]
         elif t in (float,) and isinstance(v, (int, float)):
             kwargs[k] = float(v)
         else:

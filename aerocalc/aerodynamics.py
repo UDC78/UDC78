@@ -45,6 +45,20 @@ class Aerodynamics:
             self.alpha0[cfg] = a0 + math.radians(hl.dalpha0_deg)
         self.vlm_e = self.vlm.solve(5.0).e
         self.airfoil_alpha0 = zero_lift_angle(w.airfoil)
+        self.components = self._load_components()
+
+    def _load_components(self) -> list:
+        """Импортированные 3D-элементы: геометрические характеристики для CD0 и площади миделя."""
+        if not self.ac.components:
+            return []
+        from .mesh import components_meshes
+        out = []
+        for m in components_meshes(self.ac):
+            c = m.meta["component"]
+            pr = m.properties(0)
+            out.append({"name": m.name, "kind": c.kind, "drag": c.drag and c.kind != "visual",
+                        "Q": c.interference, **pr})
+        return out
 
     # ------------------------------------------------------------------ геометрия
     def _oswald(self) -> float:
@@ -75,6 +89,9 @@ class Aerodynamics:
         n = ac.nacelles
         if n.count > 0 and n.length > 0:
             res["nacelles"] = n.count * math.pi * n.diameter * n.length * 0.9
+        for c in self.components:
+            if c["drag"]:
+                res[c["name"]] = c["wetted_area_m2"]
         return res
 
     # ------------------------------------------------------------------ сопротивление
@@ -107,6 +124,11 @@ class Aerodynamics:
             fn = n.length / n.diameter
             comp["nacelles"] = skin_friction(rn * n.length, mach) * (1 + 0.35 / fn) * 1.3 \
                 * swet["nacelles"]
+        for c in self.components:                 # подвесные элементы / 3D-модели (Raymer, тело)
+            if c["drag"] and c["length_m"] > 0:
+                f_ = max(c["fineness"], 1.5)
+                comp[c["name"]] = skin_friction(rn * c["length_m"], mach) * (1 + 60 / f_**3 + f_ / 400) \
+                    * c["Q"] * c["wetted_area_m2"]
         cd = {k: v / self.S for k, v in comp.items()}
         base = sum(cd.values())
         cd["misc"] = base * ac.operations.misc_drag_fraction
@@ -132,15 +154,16 @@ class Aerodynamics:
     # ---------------------------------------------------- трансзвук / сверхзвук
     def max_area(self) -> float:
         f = self.ac.fuselage
+        stores = sum(c["max_section_area_m2"] for c in self.components if c["drag"])
         if f.max_area > 0:
-            return f.max_area
+            return f.max_area + stores
         a = math.pi * f.diameter**2 / 4
         # крыло (толщина в корне) + гондолы
         a += 0.5 * self.ac.wing.thickness_ratio * self.pf.cr * (self.ac.wing.span - f.diameter) * 0.15
         n = self.ac.nacelles
         if n.count:
             a += n.count * math.pi * n.diameter**2 / 4
-        return a
+        return a + stores
 
     def cd_wave_supersonic(self, mach: float) -> float:
         """Волновое сопротивление при нулевой подъёмной силе (Raymer, через тело Сирса–Хаака)."""

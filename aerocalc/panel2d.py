@@ -115,6 +115,92 @@ def solve_airfoil(code: str = "2412", alpha_deg: float = 0.0, n_panels: int = 16
                          float(cp.min()), critical_mach(cpmin))
 
 
+def _solve_raw(code: str, alpha_deg: float, n_panels: int = 160):
+    """Нескоростная (несжимаемая) задача: интенсивности источников σ и вихря γ, Vt на панелях."""
+    xn, yn = naca4(code, n_panels // 2)
+    xc, yc, L, th, An_s, At_s, An_v, At_v = _influence(xn, yn)
+    n = len(L)
+    a = math.radians(alpha_deg)
+    vinf = np.array([math.cos(a), math.sin(a)])
+    nx, ny = -np.sin(th), np.cos(th)
+    tx, ty = np.cos(th), np.sin(th)
+    A = np.zeros((n + 1, n + 1))
+    rhs = np.zeros(n + 1)
+    A[:n, :n] = An_s
+    A[:n, n] = An_v
+    rhs[:n] = -(vinf[0] * nx + vinf[1] * ny)
+    A[n, :n] = At_s[0] + At_s[-1]
+    A[n, n] = At_v[0] + At_v[-1]
+    rhs[n] = -(vinf @ np.array([tx[0], ty[0]]) + vinf @ np.array([tx[-1], ty[-1]]))
+    sol = np.linalg.solve(A, rhs)
+    sigma, gamma = sol[:n], sol[n]
+    vt = At_s @ sigma + gamma * At_v + vinf[0] * tx + vinf[1] * ty
+    return {"xn": xn, "yn": yn, "xc": xc, "yc": yc, "L": L, "sigma": sigma, "gamma": gamma, "vt": vt,
+            "upper": np.arange(n) >= n // 2}
+
+
+def airfoil_basis(code: str, n_panels: int = 160) -> dict:
+    """Базисные решения при V∞ = (1,0) и (0,1): по линейности Vt(α) = cosα·Vt0 + sinα·Vt90,
+    cl(α) = cosα·cl0 + sinα·cl90, где cl = −2γ·(периметр)/c (γ < 0 при положительной подъёмной силе)."""
+    r0, r90 = _solve_raw(code, 0.0, n_panels), _solve_raw(code, 90.0, n_panels)
+    per = float(r0["L"].sum())
+    return {"xc": r0["xc"], "upper": r0["upper"], "vt0": r0["vt"], "vt90": r90["vt"],
+            "cl0": -2 * r0["gamma"] * per, "cl90": -2 * r90["gamma"] * per}
+
+
+def alpha_for_cl(basis: dict, cl):
+    """Угол атаки (рад), при котором 2D профиль даёт заданный cl (может быть массивом)."""
+    R = math.hypot(basis["cl0"], basis["cl90"])
+    phi = math.atan2(basis["cl0"], basis["cl90"])
+    return np.arcsin(np.clip(np.asarray(cl, float) / R, -0.99, 0.99)) - phi
+
+
+def karman_tsien(cp0, mach: float):
+    if mach <= 0.05:
+        return cp0
+    b = math.sqrt(1 - min(mach, 0.95) ** 2)
+    return cp0 / (b + mach**2 / (1 + b) * cp0 / 2)
+
+
+def flow_field(code: str, alpha_deg: float, x, y, n_panels: int = 160):
+    """Поле скоростей вокруг профиля (u, v, Cp) в точках (x, y); внутри профиля — NaN."""
+    r = _solve_raw(code, alpha_deg, n_panels)
+    xn, yn = r["xn"], r["yn"]
+    X, Y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
+    dx, dy = np.diff(xn), np.diff(yn)
+    Lp = np.hypot(dx, dy)
+    c, s = dx / Lp, dy / Lp
+    DX = X[:, None] - xn[None, :-1]
+    DY = Y[:, None] - yn[None, :-1]
+    xp = DX * c + DY * s
+    yp = -DX * s + DY * c
+    r1 = np.hypot(xp, yp)
+    r2 = np.hypot(xp - Lp, yp)
+    beta = np.arctan2(yp, xp - Lp) - np.arctan2(yp, xp)
+    lnr = np.log(np.maximum(r1, 1e-12) / np.maximum(r2, 1e-12))
+    k = 1 / (2 * math.pi)
+    us, vs = k * lnr, k * beta
+    uv, vv = -k * beta, k * lnr
+    a = math.radians(alpha_deg)
+    ul = us * r["sigma"] + uv * r["gamma"]
+    vl = vs * r["sigma"] + vv * r["gamma"]
+    U = math.cos(a) + (ul * c - vl * s).sum(1)
+    V = math.sin(a) + (ul * s + vl * c).sum(1)
+    # точки внутри контура (чётность пересечений)
+    inside = np.zeros(len(X), bool)
+    Yt = Y + 1.234e-9                                        # обход вырожденных случаев (узел на луче)
+    for i in range(len(xn) - 1):
+        x1, y1, x2, y2 = xn[i], yn[i], xn[i + 1], yn[i + 1]
+        cond = (y1 > Yt) != (y2 > Yt)
+        xi = x1 + (Yt - y1) * (x2 - x1) / np.where(y2 != y1, y2 - y1, 1e-12)
+        inside ^= cond & (X < xi)
+    U[inside] = np.nan
+    V[inside] = np.nan
+    shape = np.shape(x)
+    cp = 1 - (U**2 + V**2)
+    return U.reshape(shape), V.reshape(shape), cp.reshape(shape), (xn, yn)
+
+
 def critical_mach(cp0_min: float) -> float:
     """Критическое число Маха по Cp_min несжимаемого течения (Карман–Цзянь)."""
     if cp0_min >= 0:

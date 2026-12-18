@@ -204,6 +204,76 @@ def modes(r):
     return fig
 
 
+def _cp_norm(vals):
+    from matplotlib.colors import TwoSlopeNorm
+    lo = min(float(np.percentile(vals, 2)), -0.2)
+    hi = max(float(np.percentile(vals, 99.7)), 0.2)
+    return TwoSlopeNorm(0.0, lo, hi)
+
+
+def pressure_map(r):
+    from matplotlib.collections import PolyCollection
+    fl = r["flow"]
+    F = np.array(fl["faces"], dtype=float)
+    fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.9))
+    norm = _cp_norm(F[:, 8])
+    cmap = plt.get_cmap("RdBu_r")
+    for ax, (title, sgn) in zip(axs, (("верхняя поверхность (вид сверху)", 1), ("нижняя поверхность (вид снизу)", -1))):
+        sel = F[F[:, 7] * sgn > 0.05]
+        sel = sel[np.argsort(sgn * sel[:, 6])]
+        polys = np.stack([sel[:, 0:3], sel[:, 3:6]], -1)
+        if sgn < 0:
+            polys[:, :, 1] *= -1
+        pc = PolyCollection(polys, array=sel[:, 8], cmap=cmap, norm=norm, edgecolors="face", linewidths=0.2)
+        ax.add_collection(pc)
+        ax.autoscale_view()
+        ax.set_aspect("equal")
+        ax.invert_yaxis() if sgn > 0 else None
+        ax.set_title(title, loc="left", fontsize=9)
+        ax.set_xlabel("x, м", fontsize=8)
+        ax.grid(False)
+    cb = fig.colorbar(pc, ax=axs, shrink=0.8, pad=0.02)
+    cb.set_label("Cp")
+    fig.suptitle(f"Распределение давления Cp: α = {fl['alpha_deg']:.1f}°, M = {fl['mach']:.2f}, "
+                 f"CL = {fl['CL_lattice']:.3f}", x=0.02, ha="left", fontsize=10, fontweight="bold")
+    return fig
+
+
+def spanwise_load(r):
+    fl = r["flow"]
+    fig, ax = _fig("Распределение местного cl по размаху (вихревая решётка крыло + ГО)")
+    for i, (k, lab) in enumerate((("wing", "крыло"), ("htail", "ГО"))):
+        st = fl["strips"][k]
+        ax.plot(st["y"], st["cl"], color=C[i], label=lab)
+    ax.set_xlabel("y, м")
+    ax.set_ylabel("cl")
+    ax.legend()
+    return fig
+
+
+def airfoil_flow(r):
+    af = r["flow"]["airfoil_field"]
+    x, y = np.array(af["x"]), np.array(af["y"])
+    U, V, CP = (np.array(af[k], dtype=float) for k in ("u", "v", "cp"))
+    fig, ax = _fig(f"Линии тока и Cp: NACA {af['code']}, сечение 0.4·b/2, α = {af['alpha_deg']:.1f}°, "
+                   f"cl = {af['cl']:.2f}")
+    lo = max(float(np.nanpercentile(CP, 0.5)), -2.0)
+    lv = np.linspace(lo, 1.0, 31)
+    from matplotlib.colors import TwoSlopeNorm
+    cs = ax.contourf(x, y, np.clip(CP, lo, 1), levels=lv, cmap="RdBu_r", norm=TwoSlopeNorm(0, lo, 1))
+    seeds = np.column_stack([np.full(24, x[0] + 0.01), np.linspace(y[0] + 0.02, y[-1] - 0.02, 24)])
+    ax.streamplot(x, y, np.nan_to_num(U), np.nan_to_num(V), start_points=seeds, density=4, color="k",
+                  linewidth=0.6, arrowsize=0.6, broken_streamlines=False)
+    ax.fill(af["xn"], af["yn"], color="#555", zorder=3)
+    ax.set_aspect("equal")
+    ax.set_xlim(x[0], x[-1])
+    ax.set_ylim(y[0], y[-1])
+    ax.grid(False)
+    fig.colorbar(cs, ax=ax, shrink=0.8, label="Cp (несжимаемый)", format="%.1f")
+    ax.set_xlabel("x/c")
+    return fig
+
+
 def engine_deck(r):
     pr = r["propulsion"]
     fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.8))
@@ -429,7 +499,7 @@ def departure(r):
     return fig
 
 
-ALL = [("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
+ALL = [("flow", airfoil_flow), ("flow", pressure_map), ("flow", spanwise_load), ("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
        ("stall", spanwise_stall), ("performance", thrust_curves), ("performance", envelope),
        ("performance", climb), ("performance", payload_range), ("loads", vn),
        ("structures", wing_structure), ("structures", modes), ("propulsion", engine_deck), ("maneuver", ps_map), ("maneuver", doghouse),

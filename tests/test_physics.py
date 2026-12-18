@@ -112,3 +112,56 @@ def test_flying_quality_levels():
     assert level_short_period(0.1, 1.0, "A") > 1
     assert level_dutch(0.4, 2.0, "IV", "A") == 1
     assert level_dutch(-0.05, 2.0, "IV", "A") > 2
+
+
+def test_source_panel_sphere():
+    """3D-панельный метод источников: сфера, Cp = 1 − 9/4·sin²θ."""
+    from aerocalc.flow3d import SourcePanels
+    from aerocalc.mesh import body_of_revolution
+    sp = body_of_revolution(-1, lambda xi: math.sqrt(max(1 - (2 * xi - 1) ** 2, 0)), 2.0, 30, 28)
+    S = SourcePanels([sp])
+    Vt = S.solve(np.tile([1.0, 0, 0], (len(S.c), 1)))
+    cp = 1 - (Vt**2).sum(1)
+    th = np.arccos(np.clip(S.c[:, 0] / np.linalg.norm(S.c, axis=1), -1, 1))
+    exact = 1 - 2.25 * np.sin(th) ** 2
+    assert np.sqrt(((cp - exact) ** 2).mean()) < 0.03
+    assert cp.min() == pytest.approx(-1.25, abs=0.05)
+
+
+def test_mesh_io_and_properties(tmp_path):
+    from aerocalc.mesh import body_of_revolution, load_mesh, save_obj, save_stl
+    cyl = body_of_revolution(0, lambda xi: 0.5 if 0.02 < xi < 0.98 else 0.1, 10.0, 80, 48)
+    for name, fn in (("a.stl", lambda p: save_stl(cyl, p)), ("b.stl", lambda p: save_stl(cyl, p, binary=False)),
+                     ("c.obj", lambda p: save_obj(cyl, p))):
+        fn(tmp_path / name)
+        m = load_mesh(tmp_path / name)
+        assert m.is_closed() and len(m.faces) == len(cyl.faces)
+        pr = m.properties()
+        assert pr["volume_m3"] == pytest.approx(cyl.volume(), rel=1e-4)
+        assert pr["max_section_area_m2"] == pytest.approx(math.pi * 0.25, rel=0.02)
+    mm = load_mesh(tmp_path / "a.stl", units="mm")
+    assert mm.properties()["length_m"] == pytest.approx(0.01, rel=1e-3)
+    with pytest.raises(ValueError):
+        load_mesh(b"garbage", "stl")
+
+
+def test_lattice_matches_vlm():
+    from pathlib import Path
+    from aerocalc.aerodynamics import Aerodynamics
+    from aerocalc.flow3d import FlowModel
+    from aerocalc.model import Aircraft
+    ac = Aircraft.load(Path(__file__).resolve().parent.parent / "examples" / "bizjet.json")
+    aero = Aerodynamics(ac)
+    fm = FlowModel(ac, aero)
+    r = fm.solve(4.0, streamlines=False, bodies=False)
+    assert r["CL_wing"] == pytest.approx(aero.vlm.solve(4.0).CL, rel=0.03)
+    assert r["CL_htail"] > 0
+
+
+def test_airfoil_basis_and_field():
+    from aerocalc.panel2d import airfoil_basis, alpha_for_cl, flow_field
+    b = airfoil_basis("2412")
+    a = math.degrees(float(alpha_for_cl(b, 0.8)))
+    assert solve_airfoil("2412", a).cl == pytest.approx(0.8, abs=0.02)
+    U, V, cp, _ = flow_field("2412", 4.0, np.array([0.5, -1.0, 0.3]), np.array([0.0, 0.0, 0.1]))
+    assert math.isnan(U[0]) and not math.isnan(U[1]) and U[2] > 1.0     # внутри / вне / над профилем

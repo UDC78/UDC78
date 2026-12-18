@@ -121,6 +121,8 @@ def build_html(r: dict) -> str:
         s.append(_figs(r, "airfoil"))
     s.append(_figs(r, "aero"))
 
+    s.extend(_sec_flow(r))
+
     if "performance" in r:
         p = r["performance"]
         s.append("<h2>3. Лётно-технические характеристики</h2><h3>Характерные скорости (EAS)</h3>")
@@ -248,6 +250,27 @@ def _lvl(v):
     if v is None:
         return "—"
     return {1: "1", 2: "2", 3: "3"}.get(v, "хуже 3")
+
+
+def _sec_flow(r):
+    if "flow" not in r:
+        return []
+    fl = r["flow"]
+    s = ["<h2>Обтекание и распределение давления</h2>",
+         f"<p>Метод: {html.escape(fl['method'])}. Режим: α = {fl['alpha_deg']:.1f}° (крейсерский), "
+         f"M = {fl['mach']:.2f}; CL (крыло + ГО) = {fl['CL_lattice']:.3f}, в т. ч. ГО {fl['CL_htail']:.3f}. "
+         "Интерактивная 3D-модель с линиями тока и картой Cp — файл <code>viewer.html</code> "
+         "рядом с отчётом.</p>"]
+    s.append(_table([[e["name"], e["kind"], e["area_m2"], e["cp_min"], e["cp_max"]] for e in fl["elements"]],
+                    ["Элемент", "Тип", "Площадь поверхности, м²", "Cp min", "Cp max"]))
+    sup = {k: v for k, v in fl.get("supersonic_fraction", {}).items() if v > 0.005}
+    if sup:
+        s.append("<div class='warn'>Местные сверхзвуковые зоны (Cp &lt; Cp* = "
+                 f"{fl['cp_star']:.2f}): " + ", ".join(f"{html.escape(k)} — {100 * v:.0f} % поверхности"
+                                                     for k, v in sup.items())
+                 + ". Возможны скачки уплотнения; уточнение — RANS-расчёт (ANSYS Fluent).</div>")
+    s.append(_figs(r, "flow"))
+    return s
 
 
 def _sec_propulsion(r):

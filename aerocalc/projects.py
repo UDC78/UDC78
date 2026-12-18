@@ -37,6 +37,18 @@ def _now():
     return dt.datetime.now().isoformat(timespec="seconds")
 
 
+def _embed_models(ac):
+    """Встраивает 3D-модели (components.file) в JSON проекта как base64, чтобы проект был автономным."""
+    import base64
+    base = Path(getattr(ac, "_base_dir", "."))
+    for c in ac.components:
+        if c.file and not c.data:
+            p = Path(c.file) if Path(c.file).is_absolute() else base / c.file
+            c.data = base64.b64encode(p.read_bytes()).decode()
+            c.format = c.format or p.suffix.lower().lstrip(".")
+            c.file = ""
+
+
 def create_project(name: str, client: str = "", template: str | Path | None = None,
                    aircraft: dict | None = None, root=None) -> dict:
     ws = workspace(root)
@@ -51,6 +63,7 @@ def create_project(name: str, client: str = "", template: str | Path | None = No
         ac = Aircraft.from_dict(aircraft)
     elif template:
         ac = Aircraft.load(template)
+        _embed_models(ac)
     else:
         ac = Aircraft(name=name)
     ac.meta.project = name
@@ -111,6 +124,8 @@ def run_project(pid: str, root=None) -> dict:
     shutil.copy(ws / pid / "aircraft.json", rd / "aircraft.json")
     write_report(res, rd / "report.html")
     write_csv_tables(res, rd / "csv")
+    from .viewer import write_viewer
+    write_viewer(ac, rd / "viewer.html", n_lines=50)
     m["runs"].append({"id": rid, "time": _now(), "revision": ac.meta.revision,
                       "summary": res["summary"]})
     if m["status"] == STATUSES[0]:

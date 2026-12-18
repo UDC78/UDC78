@@ -208,6 +208,11 @@ def export_ansys(ac: Aircraft, aero, fem: dict, outdir: str | Path) -> list[str]
     p = out / "wing_loads.csv"
     write_loads_csv(fem, p)
     files.append(p)
+    from .mesh import aircraft_meshes, components_meshes, save_stl
+    full = aircraft_meshes(ac, aero) + components_meshes(ac)
+    p = out / "aircraft_full.stl"
+    save_stl(full, p)
+    files.append(p)
     p = out / "README_ANSYS.txt"
     p.write_text(
         "Пакет данных AeroCalc для ANSYS\n"
@@ -222,7 +227,11 @@ def export_ansys(ac: Aircraft, aero, fem: dict, outdir: str | Path) -> list[str]
         "   в конце макроса для контроля. Для детальной оболочечной модели используйте\n"
         "   wing_sections_designmodeler.txt (SpaceClaim/DesignModeler) и wing_loads.csv\n"
         "   (Workbench → External Data → Force/Moment по узлам упругой оси).\n"
-        f"3. Профиль: naca{ac.wing.airfoil}.dat (формат Selig) — для 2D-расчёта в Fluent.\n",
+        f"3. Профиль: naca{ac.wing.airfoil}.dat (формат Selig) — для 2D-расчёта в Fluent.\n"
+        "4. aircraft_full.stl — поверхность всего самолёта (крыло, оперение, фюзеляж, гондолы и\n"
+        "   импортированные 3D-модели из блока components) для расчёта полной компоновки во Fluent.\n"
+        "   Поверхности оперения и подвесных элементов — отдельные оболочки: в Fluent Meshing\n"
+        "   объедините их (Wrap / Share Topology) перед построением объёмной сетки.\n",
         encoding="utf-8")
     files.append(p)
     return [str(f) for f in files]

@@ -41,7 +41,7 @@ def jsonable(o):
     return o
 
 
-ALL_MODULES = ["aero", "airfoil", "propulsion", "performance", "maneuver", "design", "stall",
+ALL_MODULES = ["aero", "airfoil", "flow", "propulsion", "performance", "maneuver", "design", "stall",
                "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics"]
 
 
@@ -80,6 +80,10 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
         res["airfoil"] = {"code": code, "polar": pol,
                           "cp_alpha4": {"x": cp_case.x.tolist(), "cp": cp_case.cp.tolist(),
                                         "upper": cp_case.upper.tolist(), **cp_case.to_dict()}}
+    if "flow" in mods:
+        from .flow3d import flow_summary
+        res["flow"] = flow_summary(ac, aero)
+        res["warnings"] = res["warnings"] + res["flow"]["warnings"]
     perf = Performance(ac, aero)
     if "propulsion" in mods:
         res["propulsion"] = _propulsion(ac, perf)

@@ -1,4 +1,5 @@
 """Сквозные тесты: модель, полный расчёт, отчёт, ANSYS-экспорт, проекты, REST API."""
+import base64
 import json
 import threading
 import urllib.request
@@ -140,7 +141,10 @@ def test_ansys_export(tmp_path):
     aero = Aerodynamics(ac)
     fem = wing_fem(ac, aero, vn_diagram(ac, aero, Performance(ac, aero)))
     files = export_ansys(ac, aero, fem, tmp_path)
-    assert len(files) == 7
+    assert len(files) == 8
+    from aerocalc.mesh import load_mesh
+    full = load_mesh(tmp_path / "aircraft_full.stl")
+    assert len(full.faces) > 5000
     stl = (tmp_path / "wing_halfspan.stl").read_text()
     assert stl.count("facet normal") > 1000
     mac = (tmp_path / "mechanical_wing_beam.mac").read_text()
@@ -152,6 +156,7 @@ def test_projects_workflow(tmp_path):
     m = projects.create_project("Тестовый проект", "ООО Тест", EX / "light_aircraft.json", root=tmp_path)
     r = projects.run_project(m["id"], root=tmp_path)
     assert (Path(r["dir"]) / "report.html").exists()
+    assert (Path(r["dir"]) / "viewer.html").exists()
     projects.set_status(m["id"], "на проверке", root=tmp_path)
     lst = projects.list_projects(root=tmp_path)
     assert lst[0]["status"] == "на проверке" and lst[0]["runs"] == 1
@@ -185,5 +190,74 @@ def test_rest_api(tmp_path, monkeypatch):
         assert call(f"/api/projects/{pid}/run", {})[0] == 200
         st, body = call(f"/api/projects/{pid}/report")
         assert body.startswith(b"<!DOCTYPE html>")
+        st, body = call(f"/api/projects/{pid}/viewer")
+        assert b"WebGL" in body
+        # 3D-модели через API: только base64, пути к файлам запрещены
+        tank = base64.b64encode((EX / "models" / "drop_tank_1000l.stl").read_bytes()).decode()
+        st, body = call("/api/model-info?units=mm", {"data": tank, "format": "stl"})
+        assert 1000 < 1000 * json.loads(body)["volume_m3"] < 1100
+        bad = dict(ac, components=[{"name": "x", "file": "/etc/passwd"}])
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call("/api/analyze", bad)
+        assert e.value.code == 400
+        good = dict(ac, components=[{"name": "Бак", "data": tank, "format": "stl", "units": "mm",
+                                     "position": [2.0, 1.5, -0.6], "mirror_y": True}])
+        st, body = call("/api/flow?alpha=4", good)
+        assert st == 200 and b"WebGL" in body and "Бак".encode() in body
     finally:
         srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def stores():
+    return run_analysis(Aircraft.load(EX / "fighter_stores.json"), ["aero", "flow"])
+
+
+def test_imported_models_add_drag(stores, fighter):
+    bd = stores["aero"]["cd0_breakdown"]
+    assert "Подвесной бак" in bd and "Подвесной бак (лев.)" in bd and "Контейнер" in bd
+    d = bd["total"] - fighter["aero"]["cd0_breakdown"]["total"]
+    assert 0.001 < d < 0.006
+    names = [e["name"] for e in stores["flow"]["elements"]]
+    assert "Подвесной бак" in names and "Контейнер" in names
+
+
+def test_flow_results(fighter, bizjet):
+    for r in (fighter, bizjet):
+        fl = r["flow"]
+        assert 0.1 < fl["CL_lattice"] < 1.0
+        kinds = {e["kind"] for e in fl["elements"]}
+        assert {"wing", "htail", "vtail", "body"} <= kinds
+        wing = next(e for e in fl["elements"] if e["kind"] == "wing")
+        assert wing["cp_min"] < -0.3 and 0.5 < wing["cp_max"] <= 1.3
+        assert len(fl["faces"]) > 3000 and "airfoil_field" in fl
+
+
+def test_viewer(tmp_path):
+    from aerocalc.viewer import write_viewer
+    ac = Aircraft.load(EX / "fighter_stores.json")
+    r = write_viewer(ac, tmp_path / "v.html", alphas=[4.0], n_lines=12)
+    h = (tmp_path / "v.html").read_text(encoding="utf-8")
+    assert h.startswith("<!DOCTYPE html>") and "const D = {" in h
+    assert h.count("</script>") == 1                       # данные не разрывают тег script
+    assert len(r["flow"]["cases"][0]["streamlines"]) >= 12
+    pts = r["flow"]["cases"][0]["streamlines"][0]["points"]
+    assert pts[-1][0] > 15                                 # линия тока проходит весь самолёт
+
+
+def test_cli_flow_and_model_info(tmp_path, capsys):
+    from aerocalc.cli import main
+    assert main(["model-info", str(EX / "models" / "sensor_pod.obj")]) == 0
+    assert "объём" in capsys.readouterr().out
+    assert main(["flow", str(EX / "light_aircraft.json"), "-o", str(tmp_path), "--alpha", "3", "--lines", "10"]) == 0
+    for f in ("viewer.html", "aircraft.stl", "aircraft.obj", "flow.json"):
+        assert (tmp_path / f).exists()
+
+
+def test_project_embeds_models(tmp_path):
+    m = projects.create_project("Баки", "", EX / "fighter_stores.json", root=tmp_path)
+    d = json.loads((tmp_path / m["id"] / "aircraft.json").read_text(encoding="utf-8"))
+    assert all(c["data"] and not c["file"] for c in d["components"])
+    ac = Aircraft.load(tmp_path / m["id"] / "aircraft.json")
+    from aerocalc.aerodynamics import Aerodynamics
+    assert len(Aerodynamics(ac).components) == 3
