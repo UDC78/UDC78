@@ -78,41 +78,87 @@ def motor_curve(motor, T_C: float = 15.0, altitude_m: float = 0.0) -> dict:
         web = min((Do - Di) / 2, Ls / 2 if e else 1e9)
         vol = N * math.pi / 4 * (Do**2 - Di**2) * Ls
         mp = pr.density * vol
-        ws = np.linspace(0, web, 400)
-        tt, FF, PP, MD, KN = [0.0], [], [], [], []
-        for i, w in enumerate(ws):
+        # нестационарная внутренняя баллистика: уравнение газа в камере
+        #   d(p·V)/dt = RT·(ρт·r·Sгор − p·Fкр/c*),  RT = (c*·Γ)²
+        g_ = pr.gamma
+        Gam = math.sqrt(g_) * (2 / (g_ + 1)) ** ((g_ + 1) / (2 * (g_ - 1)))
+        RT = (pr.c_star * Gam) ** 2
+
+        def geom(w):
             d = Di + 2 * w
             L = max(Ls - 2 * w * e, 0.0)
-            Ab = N * (math.pi * d * L + e * 2 * math.pi / 4 * max(Do**2 - d**2, 0.0))
-            pc = (pr.density * a_T * Ab * pr.c_star / At) ** (1 / (1 - pr.burn_n))
-            cf, pe = thrust_coefficient(pc, pa, nz.expansion_ratio, pr.gamma)
-            r = a_T * pc**pr.burn_n
-            FF.append(max(cf * nz.efficiency * pc * At, 0.0))
+            Ab = N * (math.pi * d * L + e * 2 * math.pi / 4 * max(Do**2 - d**2, 0.0)) if w < web else 0.0
+            Vg = N * math.pi / 4 * (Do**2 - d**2) * L if w < web else 0.0     # оставшееся топливо
+            return Ab, Vg
+        V_case = N * math.pi / 4 * Do**2 * Ls + motor.free_volume_l / 1000
+        pc = max(motor.igniter_pressure_MPa * 1e6, pa)
+        w = 0.0
+        t_ = 0.0
+        tt, FF, PP, MD, KN = [], [], [], [], []
+        Ab0, _ = geom(0.0)
+        p_eq0 = (pr.density * a_T * Ab0 * pr.c_star / At) ** (1 / (1 - pr.burn_n))
+        tau0 = (V_case - vol) / (RT * At / pr.c_star)
+        dt_ = max(min(tau0 / 6, 2e-3), 2e-5)
+        while True:
+            Ab, Vg = geom(w)
+            Vf = V_case - Vg
+            r = a_T * pc**pr.burn_n if Ab > 0 else 0.0
+            gen = pr.density * r * Ab
+            cf, pe = thrust_coefficient(max(pc, 1.01 * pa), pa, nz.expansion_ratio, pr.gamma)
+            F_ = max(cf * nz.efficiency * pc * At, 0.0) if pc > 1.05 * pa else 0.0
+            tt.append(t_)
+            FF.append(F_)
             PP.append(pc)
-            MD.append(pr.density * r * Ab)
+            MD.append(gen)
             KN.append(Ab / At)
-            if i < len(ws) - 1:
-                tt.append(tt[-1] + (ws[i + 1] - w) / r)
+            if Ab == 0 and pc < 1.2 * pa or t_ > 60:
+                break
+            # полунеявный шаг по давлению (устойчив при малом τ)
+            k_out = RT * At / pr.c_star / Vf
+            src = RT * (pr.density - pc / RT) * r * Ab / Vf
+            pc = (pc + dt_ * src) / (1 + dt_ * k_out)
+            pc = max(pc, pa)
+            w += r * dt_
+            t_ += dt_
+            if Ab > 0:
+                dt_ = max(min((Vf / (RT * At / pr.c_star)) / 6, 2e-3), 2e-5)
+        KN = [k for k in KN if k > 0] or [0.0]
+        # эрозионное горение: отношение площадей канала и критики, массовый расход в канале
+        A_port = math.pi * Di**2 / 4
+        mdot_max = max(MD) if MD else 0.0
+        G_max = mdot_max / A_port
+        if A_port / At < 2.0:
+            notes.append(f"Отношение площади канала к критике {A_port / At:.2f} < 2 — опасность эрозионного "
+                         "горения и пика давления; увеличьте диаметр канала")
+        if G_max > 700:
+            notes.append(f"Массовая плотность потока в канале {G_max:.0f} кг/(м²·с) > 700 — возможен "
+                         "эрозионный рост скорости горения")
         t = np.array(tt)
         F = np.array(FF)
         p = np.array(PP)
         pc_max = float(p.max())
-        cf_mean, pe = thrust_coefficient(float(np.mean(p)), pa, nz.expansion_ratio, pr.gamma)
+        burning = np.array(MD) > 0
+        i_eq = next((i for i, x in enumerate(PP) if x >= 0.9 * min(p_eq0, pc_max)), 0)
+        i_end = int(np.nonzero(burning)[0].max())
+        p_mean = float(np.mean(p[i_eq:i_end + 1]))
+        cf_mean, pe = thrust_coefficient(p_mean, pa, nz.expansion_ratio, pr.gamma)
         if pe < 0.35 * pa:
             notes.append(f"Перерасширенное сопло: давление на срезе {pe / 1e3:.0f} кПа < 0.35·pa — возможен "
                          "отрыв потока в сопле; уменьшите степень расширения")
-        eps_opt = optimal_expansion(float(np.mean(p)), pa, pr.gamma)
+        eps_opt = optimal_expansion(p_mean, pa, pr.gamma)
         if pc_max > motor.case_mass_max_pressure_MPa * 1e6:
             notes.append(f"Давление в камере {pc_max / 1e6:.1f} МПа выше допустимого "
                          f"{motor.case_mass_max_pressure_MPa:.1f} МПа — увеличьте критическое сечение")
         if pc_max < 2e6:
             notes.append(f"Низкое давление в камере {pc_max / 1e6:.1f} МПа — неустойчивое горение "
                          "(обычно ≥ 3…4 МПа)")
-        extra = {"pc_max_MPa": pc_max / 1e6, "pc_mean_MPa": float(np.mean(p)) / 1e6,
+        extra = {"port_throat_ratio": A_port / At, "port_mass_flux_max": G_max,
+                 "ignition_rise_s": tt[i_eq], "tail_off_s": tt[-1] - tt[i_end],
+                 "chamber_time_constant_ms": 1000 * tau0, "pc_max_MPa": pc_max / 1e6, "pc_mean_MPa": p_mean / 1e6,
                  "Kn_range": [float(min(KN)), float(max(KN))], "web_m": web, "grain_volume_l": 1000 * vol,
-                 "expansion_optimal": eps_opt, "burn_rate_mm_s": 1000 * a_T * float(np.mean(p)) ** pr.burn_n,
+                 "expansion_optimal": eps_opt, "burn_rate_mm_s": 1000 * a_T * p_mean ** pr.burn_n,
                  "throat_area_mm2": At * 1e6, "cf_mean": cf_mean * nz.efficiency,
-                 "progressivity": FF[-1] / FF[0] if FF[0] > 0 else 1.0}
+                 "progressivity": FF[i_end] / FF[i_eq] if FF[i_eq] > 0 else 1.0}
     else:
         k = temp_factor(motor, T_C)
         if mode == "table":
@@ -129,10 +175,13 @@ def motor_curve(motor, T_C: float = 15.0, altitude_m: float = 0.0) -> dict:
         mp = motor.propellant_mass_kg if motor.propellant_mass_kg > 0 else I0 / (motor.isp_s * G0)
         MD = None
         extra = {}
-    t0 = np.asarray(t, float)
-    t, F = _ramp(t0, np.asarray(F, float), motor.ignition_delay_s)
-    if p is not None:
-        p = np.interp(t, t0 + max(motor.ignition_delay_s, 0.0), p, left=0.0, right=0.0)
+    if mode != "grain":
+        t, F = _ramp(np.asarray(t, float), np.asarray(F, float), motor.ignition_delay_s)
+    else:
+        t, F = np.asarray(t, float), np.asarray(F, float)
+        step = max(1, len(t) // 1500)          # прореживание для хранения
+        keep = np.unique(np.r_[np.arange(0, len(t), step), len(t) - 1])
+        t, F, p = t[keep], F[keep], p[keep]
     I = float(np.trapezoid(F, t))
     # расход пропорционален тяге (Isp постоянен по времени) — для массы по времени
     burned = np.concatenate([[0.0], np.cumsum(0.5 * (F[1:] + F[:-1]) * np.diff(t))]) / max(I, 1e-9)
@@ -143,19 +192,53 @@ def motor_curve(motor, T_C: float = 15.0, altitude_m: float = 0.0) -> dict:
     return out
 
 
-class Thrust:
-    """Интерполяция кривой (всех двигателей) по времени."""
+class BoosterSet:
+    """Связка ускорителей: тяга, боковой (рысканья) момент от разнотяга, остаток топлива.
 
-    def __init__(self, curve: dict, count: int, scale_F: float = 1.0, scale_t: float = 1.0):
-        self.t = curve["t"] * scale_t
-        self.F = curve["F"] * scale_F * count
-        self.b = curve["burned_fraction"]
-        self.tb = float(self.t[-1])
+    scales — множители тяги каждого (0 — отказ), delays — задержки воспламенения, ys — положение
+    по размаху (+ — правый борт).
+    """
+
+    def __init__(self, curve: dict, count: int, scale_F: float = 1.0, scale_t: float = 1.0,
+                 scales=None, delays=None, ys=None):
+        self.t = np.asarray(curve["t"]) * scale_t
+        self.F1 = np.asarray(curve["F"]) * scale_F
+        self.b = np.asarray(curve["burned_fraction"])
+        self.mp1 = curve["propellant_kg"]
+        self.n = count
+        self.scales = list(scales) if scales is not None else [1.0] * count
+        self.delays = list(delays) if delays is not None else [0.0] * count
+        self.ys = list(ys) if ys is not None else [0.0] * count
+        t_end = float(self.t[-1])
+        working = [d for s_, d in zip(self.scales, self.delays) if s_ > 0]
+        self.tb = (max(working) if working else 0.0) + t_end
+        self._t_end = t_end
+
+    def _one(self, t):
+        if t < 0 or t > self._t_end:
+            return 0.0
+        return float(np.interp(t, self.t, self.F1))
+
+    def each(self, t: float) -> list[float]:
+        return [s_ * self._one(t - d) for s_, d in zip(self.scales, self.delays)]
 
     def __call__(self, t: float) -> float:
-        if t < 0 or t > self.tb:
-            return 0.0
-        return float(np.interp(t, self.t, self.F))
+        return sum(self.each(t))
+
+    def yaw_moment(self, t: float) -> float:
+        """Момент рысканья от разнотяга (+ — нос вправо)."""
+        return -sum(f * y for f, y in zip(self.each(t), self.ys))
+
+    def propellant_left(self, t: float) -> float:
+        left = 0.0
+        for s_, d in zip(self.scales, self.delays):
+            b = float(np.interp(t - d, self.t, self.b, left=0.0, right=1.0)) if s_ > 0 else 0.0
+            left += self.mp1 * (1 - b)
+        return left
 
     def burned(self, t: float) -> float:
-        return float(np.interp(t, self.t, self.b, left=0.0, right=1.0))
+        tot = self.mp1 * self.n
+        return 1 - self.propellant_left(t) / tot if tot > 0 else 1.0
+
+
+Thrust = BoosterSet

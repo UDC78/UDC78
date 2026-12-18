@@ -24,7 +24,27 @@
     "engine_on": true,
     "engine_thrust_static_N": 420,
     "engine_thrust_slope_Ns_m": -0.5,
-    "engine_offset_m": 0.0
+    "engine_offset_m": 0.0,
+    "span_m": 2.6,
+    "Ixx_kgm2": 4.5,
+    "Izz_kgm2": 9.0,
+    "CY_beta": -0.35,
+    "Cl_beta": -0.06,
+    "Cn_beta": 0.09,
+    "Cl_p": -0.45,
+    "Cn_p": -0.03,
+    "Cl_r": 0.08,
+    "Cn_r": -0.12,
+    "Cl_da": 0.18,
+    "Cn_da": -0.005,
+    "CY_dr": 0.12,
+    "Cn_dr": -0.06,
+    "Cl_dr": 0.006,
+    "aileron_max_deg": 20,
+    "rudder_max_deg": 25,
+    "tail_x_m": -1.25,
+    "tail_z_m": 0.12,
+    "tail_chord_m": 0.22
   },
   "launcher": {
     "rail_length_m": 1.2,
@@ -33,7 +53,11 @@
     "friction": 0.08,
     "mount_incidence_deg": 0,
     "shoe_front_m": 0.15,
-    "shoe_rear_m": -0.08
+    "shoe_rear_m": -0.08,
+    "rail_overhang_m": 0.4,
+    "rail_EI_Nm2": 240000.0,
+    "rail_W_m3": 1.2e-05,
+    "rail_sigma_allow_MPa": 240
   },
   "motor": {
     "mode": "table",
@@ -89,12 +113,21 @@
       "temp_sensitivity": 0.0018,
       "burn_n": 0.4,
       "T_ref_C": 20
-    }
+    },
+    "y_spacing_m": 0.24,
+    "z_from_cg_m": -0.12,
+    "case_outer_diameter_m": 0.08,
+    "case_wall_m": 0.0025,
+    "case_sigma_b_MPa": 500,
+    "case_safety_factor": 1.5,
+    "separation_speed_ms": 1.5,
+    "nozzle_exit_diameter_m": 0.045
   },
   "environment": {
     "altitude_m": 200,
     "temperature_C": 15,
-    "headwind_ms": 0
+    "headwind_ms": 0,
+    "crosswind_ms": 0
   },
   "control": {
     "autopilot": true,
@@ -110,7 +143,8 @@
     "min_height_m": 0.5,
     "max_theta_dev_deg": 15,
     "alpha_margin_deg": 2,
-    "min_success_probability": 0.99
+    "min_success_probability": 0.99,
+    "design_crosswind_ms": 7
   },
   "dispersion": {
     "runs": 300,
@@ -122,7 +156,9 @@
     "mass_pct": 1.5,
     "Cm_alpha_pct": 10,
     "headwind_ms": 3,
-    "temperature_C": 15
+    "temperature_C": 15,
+    "crosswind_ms": 3,
+    "imbalance_pct": 2
   },
   "temperatures_C": [
     -50,

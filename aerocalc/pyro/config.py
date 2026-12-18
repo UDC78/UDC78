@@ -42,6 +42,28 @@ class AircraftData:
     engine_thrust_static_N: float = 0.0
     engine_thrust_slope_Ns_m: float = 0.0   # dT/dV, Н/(м/с) (винт: < 0)
     engine_offset_m: float = 0.0       # плечо тяги маршевого двигателя (+ — кабрирует)
+    # боковое движение
+    span_m: float = 5.4
+    Ixx_kgm2: float = 0.0              # 0 — оценка
+    Izz_kgm2: float = 0.0
+    CY_beta: float = -0.35             # 1/рад
+    Cl_beta: float = -0.08
+    Cn_beta: float = 0.06
+    Cl_p: float = -0.45
+    Cn_p: float = -0.03
+    Cl_r: float = 0.12
+    Cn_r: float = -0.10
+    Cl_da: float = 0.15
+    Cn_da: float = -0.01
+    CY_dr: float = 0.10
+    Cn_dr: float = -0.05
+    Cl_dr: float = 0.005
+    aileron_max_deg: float = 20.0
+    rudder_max_deg: float = 25.0
+    # оперение относительно ЦМ (для попадания струи и отделения корпуса ускорителя)
+    tail_x_m: float = -2.2             # фокус ГО (− — позади ЦМ)
+    tail_z_m: float = 0.15             # высота ГО над ЦМ
+    tail_chord_m: float = 0.35
 
 
 @dataclass
@@ -54,6 +76,11 @@ class Launcher:
     mount_incidence_deg: float = 2.0   # угол оси самолёта к направляющей
     shoe_front_m: float = 0.25         # положение передней опоры (ползуна) от ЦМ, + — вперёд
     shoe_rear_m: float = -0.35         # положение задней опоры от ЦМ
+    # прочность направляющей (0 — не проверять): консольный вылет за опорой ПУ
+    rail_overhang_m: float = 0.0
+    rail_EI_Nm2: float = 0.0
+    rail_W_m3: float = 0.0             # момент сопротивления сечения
+    rail_sigma_allow_MPa: float = 200.0
 
 
 @dataclass
@@ -102,6 +129,13 @@ class Motor:
     propellant: Propellant = field(default_factory=Propellant)
     grain: Grain = field(default_factory=Grain)
     nozzle: Nozzle = field(default_factory=Nozzle)
+    igniter_pressure_MPa: float = 1.5  # давление в камере после срабатывания воспламенителя (grain)
+    free_volume_l: float = 0.1         # свободный объём камеры кроме канала (grain)
+    # прочность корпуса двигателя (0 — не проверять)
+    case_outer_diameter_m: float = 0.0
+    case_wall_m: float = 0.0
+    case_sigma_b_MPa: float = 0.0      # предел прочности материала корпуса
+    case_safety_factor: float = 1.5    # требуемый коэффициент безопасности по давлению
     isp_s: float = 220.0               # simple/table: для массы топлива
     propellant_mass_kg: float = 0.0    # simple/table: 0 — по Isp
     case_mass_kg: float = 3.5          # корпус с соплом и узлами (сбрасывается)
@@ -111,6 +145,11 @@ class Motor:
     offset_m: float = 0.0              # расстояние линии тяги от ЦМ (+ — кабрирующий момент)
     misalignment_deg: float = 0.0      # перекос вектора тяги (технологический)
     x_from_cg_m: float = -0.3          # положение ускорителя по оси от ЦМ (для смещения ЦМ)
+    z_from_cg_m: float = -0.25         # положение оси ускорителя по высоте от ЦМ (− — ниже)
+    y_spacing_m: float = 0.0           # расстояние между ускорителями по размаху (2 шт. — ±y/2)
+    misalignment_lat_deg: float = 0.0  # боковой перекос вектора тяги
+    separation_speed_ms: float = 1.0   # скорость отталкивания корпуса при сбросе (вниз)
+    nozzle_exit_diameter_m: float = 0.0   # 0 — по сопловому блоку (grain) или 0.6·диаметра корпуса
     jettison_delay_s: float = 0.3
     case_cd: float = 0.9
     case_diameter_m: float = 0.12
@@ -122,6 +161,8 @@ class Environment:
     altitude_m: float = 0.0
     temperature_C: float = 15.0
     headwind_ms: float = 0.0           # + — встречный
+    crosswind_ms: float = 0.0          # боковой ветер (+ — слева направо)
+    air_temperature_C: float | None = None   # температура воздуха (None — по МСА)
 
 
 @dataclass
@@ -132,6 +173,10 @@ class Control:
     k_q: float = 0.35
     alpha_limiter: bool = True         # ограничение угла атаки (α_доп = α_св − 2°)
     engage_delay_s: float = 0.0        # задержка включения автопилота после схода
+    k_phi: float = 1.0                 # элероны: δэ = −(kφ·φ + kp·p)
+    k_p: float = 0.15
+    k_r: float = 0.6                   # руль направления: δн = kr·r + kψ·ψ
+    k_psi: float = 0.5
 
 
 @dataclass
@@ -142,6 +187,11 @@ class Requirements:
     max_theta_dev_deg: float = 15.0
     alpha_margin_deg: float = 2.0      # запас до угла сваливания
     min_success_probability: float = 0.99
+    max_bank_deg: float = 30.0
+    max_sideslip_deg: float = 15.0
+    design_crosswind_ms: float = 7.0  # расчётный боковой ветер
+    min_tail_clearance_m: float = 0.1  # мин. зазор струи / корпуса до оперения
+    jet_safe_speed_ms: float = 20.0    # граница опасной зоны струи (скорость на оси)
 
 
 @dataclass
@@ -157,6 +207,8 @@ class Dispersion:
     Cm_alpha_pct: float = 10.0
     headwind_ms: float = 3.0
     temperature_C: float = 15.0        # σ температуры заряда
+    crosswind_ms: float = 3.0
+    imbalance_pct: float = 2.0         # разнотяг ускорителей (σ)
 
 
 @dataclass
@@ -172,6 +224,7 @@ class PyroConfig:
     requirements: Requirements = field(default_factory=Requirements)
     dispersion: Dispersion = field(default_factory=Dispersion)
     temperatures_C: list = field(default_factory=lambda: [-40.0, 15.0, 50.0])
+    sites: list = field(default_factory=lambda: [[0.0, -40.0], [0.0, 45.0], [1500.0, 35.0], [3000.0, 25.0]])
     sim_time_s: float = 8.0
     meta: dict = field(default_factory=dict)
 
@@ -229,6 +282,11 @@ class PyroConfig:
                 err.append("motor.propellant.burn_n должен быть в (0, 1) — иначе горение неустойчиво")
         if m.profile not in ("flat", "progressive", "regressive"):
             err.append("motor.profile: flat | progressive | regressive")
+        if m.count == 2 and m.y_spacing_m < 0:
+            err.append("motor.y_spacing_m должно быть ≥ 0")
+        for i, site in enumerate(self.sites):
+            if not (isinstance(site, list) and len(site) == 2):
+                err.append(f"sites[{i}]: ожидается [высота, м; температура воздуха, °C]")
         if abs(m.angle_deg) > 45:
             warn.append(f"Большой наклон оси ускорителя {m.angle_deg}° — потеря продольной тяги")
         if err:
@@ -264,7 +322,22 @@ def aircraft_data_from_model(path) -> AircraftData:
         Cm_alpha=d["CMa"], Cm_q=d["CMq"], Cm_de=d["CMde"], CL_de=d["CLde"],
         elevator_max_deg=min(lc.elevator_max_deg, ac.controls.max_elevator_deg),
         engine_on=lc.engine_on, engine_thrust_static_N=t0, engine_thrust_slope_Ns_m=(t1 - t0) / 40.0,
-        engine_offset_m=lc.engine_offset_m)
+        engine_offset_m=lc.engine_offset_m,
+        span_m=ac.wing.span, Ixx_kgm2=inertia(ac, m)[0], Izz_kgm2=inertia(ac, m)[2],
+        CY_beta=d["CYb"], Cl_beta=d["Clb"], Cn_beta=d["Cnb"], Cl_p=d["Clp"], Cn_p=d["Cnp"], Cl_r=d["Clr"],
+        Cn_r=d["Cnr"], Cl_da=d["Clda"], Cn_da=d["Cnda"], CY_dr=d["CYdr"], Cn_dr=d["Cndr"], Cl_dr=d["Cldr"],
+        aileron_max_deg=ac.controls.max_aileron_deg, rudder_max_deg=ac.controls.max_rudder_deg,
+        tail_x_m=-ac.htail.arm + (aero.pf.x_ac - (aero.pf.x_le_mac + ac.mass.cg_aft * aero.pf.mac)),
+        tail_z_m=_tail_z(ac), tail_chord_m=math.sqrt(ac.htail.area / max(ac.htail.aspect_ratio, 0.5)))
+
+
+def _tail_z(ac) -> float:
+    f = ac.fuselage
+    if f.tail_type == "T":
+        return 0.15 * f.diameter + math.sqrt(ac.vtail.area * ac.vtail.aspect_ratio)
+    if f.tail_type == "twin_boom":
+        return ac.tail_booms.z_offset_m
+    return 0.15 * f.diameter
 
 
 def config_from_aircraft(path) -> PyroConfig:

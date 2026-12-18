@@ -169,6 +169,71 @@ def fig_mc(r):
     return fig
 
 
+def fig_lateral(r):
+    cw = r["crosswind"]
+    case = next((x for x in cw["cases"] if "history" in x), None)
+    if case is None:
+        return None
+    h = case["history"]
+    fig, axs = plt.subplots(1, 2, figsize=(7.6, 3.4))
+    fig.suptitle(f"Боковое движение при боковом ветре {case['crosswind_ms']:.0f} м/с", x=0.02, ha="left",
+                 fontsize=10, fontweight="bold")
+    axs[0].plot(h["t"], h["phi"], label="γ (крен), °")
+    axs[0].plot(h["t"], h["beta"], label="β (скольжение), °")
+    axs[0].plot(h["t"], h["psi"], label="ψ (курс), °")
+    lim = r["input"]["requirements"]["max_sideslip_deg"]
+    axs[0].axhline(lim, color="red", lw=0.8, ls="--")
+    axs[0].axhline(-lim, color="red", lw=0.8, ls="--")
+    axs[0].set_ylim(-3 * lim, 3 * lim)
+    axs[0].set_xlabel("t, с")
+    axs[0].legend(fontsize=7)
+    axs[1].plot(h["t"], h["y"], label="боковое смещение, м")
+    axs[1].plot(h["t"], h["da"], label="δэ, °")
+    axs[1].plot(h["t"], h["dr"], label="δн, °")
+    axs[1].set_xlabel("t, с")
+    axs[1].legend(fontsize=7)
+    fig.tight_layout()
+    return fig
+
+
+def fig_separation(r):
+    ck = r["checks"]
+    a = r["input"]["aircraft"]
+    mo = r["input"]["motor"]
+    fig, ax = _fig("Струя ускорителя и отделение корпуса (связанные оси самолёта)")
+    ax.plot([0], [0], "k+", ms=10, label="ЦМ")
+    ax.plot([a["tail_x_m"] - a["tail_chord_m"] / 2, a["tail_x_m"] + a["tail_chord_m"] / 2],
+            [a["tail_z_m"]] * 2, color="k", lw=4, label="ГО")
+    ang = np.radians(mo["angle_deg"])
+    xc, zc, L = mo["x_from_cg_m"], mo["z_from_cg_m"], mo["case_length_m"]
+    ax.plot([xc - L / 2 * np.cos(ang), xc + L / 2 * np.cos(ang)], [zc - L / 2 * np.sin(ang), zc + L / 2 * np.sin(ang)],
+            color="#6c8893", lw=6, solid_capstyle="butt", label="ускоритель")
+    pl = ck["plume"]
+    if pl.get("applicable"):
+        s_ = max(pl["axial_distance_m"] * 1.4, 1.0)
+        tg = np.tan(np.radians(pl["half_angle_deg"]))
+        ux, uz = -np.cos(ang), -np.sin(ang)
+        nx_, nz_ = -uz, ux
+        r0 = pl["nozzle_exit_d_m"] / 2
+        for sg in (1, -1):
+            ax.plot([pl["nozzle_x_m"] + sg * r0 * nx_, pl["nozzle_x_m"] + s_ * ux + sg * (r0 + s_ * tg) * nx_],
+                    [pl["nozzle_z_m"] + sg * r0 * nz_, pl["nozzle_z_m"] + s_ * uz + sg * (r0 + s_ * tg) * nz_],
+                    color="#e8743b", lw=1, ls="--", label="граница струи" if sg == 1 else None)
+    sp = ck.get("separation")
+    if sp:
+        p = np.array(sp["path_body"])
+        p = p[p[:, 1] >= a["tail_x_m"] - 1.0]
+        ax.plot(p[:, 1], p[:, 2], color=C[0], lw=1.2, label="центр сброшенного корпуса")
+    x0 = a["tail_x_m"] - 1.0
+    ax.set_xlim(x0, 0.4)
+    ax.set_ylim(-0.5 * (0.4 - x0), 0.25 * (0.4 - x0))
+    ax.set_aspect("equal")
+    ax.set_xlabel("x связ., м (+ вперёд)")
+    ax.set_ylabel("z связ., м (+ вверх)")
+    ax.legend(fontsize=7)
+    return fig
+
+
 # ------------------------------------------------------------------ отчёт
 
 def build_pyro_html(r: dict) -> str:
@@ -208,8 +273,11 @@ def build_pyro_html(r: dict) -> str:
         ["Наклон оси / смещение линии тяги / перекос",
          f"{mo['angle_deg']:.1f}° / {1000 * mo['offset_m']:.1f} мм / {mo['misalignment_deg']:.2f}°"],
         ["Масса корпуса (одного), кг / задержка сброса, с", f"{mo['case_mass_kg']:.2f} / {mo['jettison_delay_s']:.2f}"],
-        ["Высота площадки, м / температура, °C / встречный ветер, м/с",
+        ["Ускорители по размаху, м / боковой перекос, °", f"{mo['y_spacing_m']:.2f} / {mo['misalignment_lat_deg']:.2f}"],
+        ["Высота площадки, м / температура заряда, °C / встречный ветер, м/с",
          f"{env['altitude_m']:.0f} / {env['temperature_C']:.0f} / {env['headwind_ms']:.1f}"],
+        ["Боковой ветер, м/с / температура воздуха, °C", f"{env['crosswind_ms']:.1f} / "
+         + ("по МСА" if env["air_temperature_C"] is None else f"{env['air_temperature_C']:.0f}")],
         ["Автопилот", "включён" if inp["control"]["autopilot"] else "выключен"],
     ], ["Параметр", "Значение"]))
 
@@ -227,12 +295,31 @@ def build_pyro_html(r: dict) -> str:
                  ["Объём заряда, л", mn["grain_volume_l"]], ["Площадь критического сечения, мм²", mn["throat_area_mm2"]],
                  ["Коэффициент тяги CF·η", mn["cf_mean"]],
                  ["Степень расширения: задана / оптимальная", f"{mo['nozzle']['expansion_ratio']:.1f} / {mn['expansion_optimal']:.1f}"],
-                 ["Прогрессивность (Fкон/Fнач)", mn["progressivity"]]]
+                 ["Прогрессивность (Fкон/Fнач)", mn["progressivity"]],
+                 ["Выход на режим / спад давления, мс",
+                  f"{1000 * mn['ignition_rise_s']:.0f} / {1000 * mn['tail_off_s']:.0f}"],
+                 ["Постоянная времени камеры, мс", mn["chamber_time_constant_ms"]],
+                 ["Fканала/Fкр (эрозионное горение при < 2) / макс. плотность потока, кг/(м²·с)",
+                  f"{mn['port_throat_ratio']:.1f} / {mn['port_mass_flux_max']:.0f}"]]
     s.append(_table(rows, ["Параметр", "Значение"]))
     s.append(_table([[x["T_C"], x["F_mean_N"], x["F_max_N"], x["burn_s"], x["impulse_Ns"],
                       "—" if x["pc_max_MPa"] is None else x["pc_max_MPa"]] for x in r["temperatures"]],
                     ["T заряда, °C", "F ср., Н", "F макс., Н", "Время, с", "Импульс, Н·с", "p макс., МПа"]))
     s.append(_img(fig_motor(r)))
+    cs = r["checks"]["case_strength"]
+    if cs:
+        s.append("<h3>Прочность корпуса двигателя</h3>")
+        s.append(_table([["Наружный диаметр / стенка, мм", f"{1000 * cs['D_m']:.0f} / {1000 * cs['wall_m']:.1f}"],
+                         ["Предел прочности материала, МПа", cs["sigma_b_MPa"]],
+                         ["Расчётное давление, МПа", f"{cs['p_design_MPa']:.2f} ({html.escape(cs['basis'])}"
+                          + (", +3σ разброса тяги)" if "MEOP" not in cs["basis"] else ")")],
+                         ["Окружное напряжение, МПа", cs["hoop_stress_MPa"]],
+                         ["Разрушающее давление, МПа", cs["p_burst_MPa"]],
+                         ["Коэффициент безопасности (треб.)", f"{cs['safety_factor']:.2f} ({cs['required_safety_factor']:.2f})"],
+                         ["Потребная толщина стенки, мм", 1000 * cs["wall_required_m"]],
+                         ["Не выше допустимого давления (MEOP)", "—" if cs["meop_ok"] is None else
+                          ("да" if cs["meop_ok"] else "НЕТ")]],
+                        ["Параметр", "Значение"]))
 
     s.append("<h2>Номинальный старт</h2>")
     s.append(_table([[c["name"], "да" if c["ok"] else "НЕТ", c["value"]] for c in n["checks"]],
@@ -273,6 +360,38 @@ def build_pyro_html(r: dict) -> str:
                       x["min_height_m"], x["case_impact_x_m"], "да" if x["ok"] else "НЕТ"] for x in r["wind"]],
                     ["Встречный ветер, м/с", "V возд. схода, kt", "V/VS выгор.", "α max, °", "H мин, м",
                      "Падение корпуса, м", "Старт"]))
+    wl = r["wind_limits"]
+    s.append(f"<p>Предельный ветер (все критерии выполнены): встречный {wl['headwind_allowed_ms']:.1f} м/с, попутный "
+             f"{wl['tailwind_allowed_ms']:.1f} м/с, боковой {wl['crosswind_allowed_ms']:.1f} м/с. "
+             f"<b>Ограничения для пуска</b> (−10 %, боковой — не более расчётного): встречный ≤ {wl['headwind_max_ms']:.1f}, "
+             f"попутный ≤ {wl['tailwind_max_ms']:.1f}, боковой ≤ {wl['crosswind_max_ms']:.1f} м/с. При сильном встречном "
+             "ветре растёт угол атаки на сходе, при попутном — падает воздушная скорость.</p>")
+
+    cw = r["crosswind"]
+    s.append("<h2>Боковое движение</h2>")
+    s.append(f"<p>Допустимый боковой ветер: <b>{cw['allowed_ms']:.1f} м/с</b> (расчётный {cw['design_ms']:.0f} м/с). "
+             "Направляющая не даёт самолёту развернуться по ветру, поэтому на сходе скольжение велико; после схода "
+             "самолёт разворачивается против ветра (флюгерная устойчивость), автопилот удерживает крен и демпфирует "
+             "рысканье. Скольжение проверяется на скорости выше VS.</p>")
+    s.append(_table([[x["crosswind_ms"], x["sideslip_exit_deg"], x["sideslip_max_deg"], x["bank_max_deg"],
+                      x["heading_max_deg"], x["y_end_m"], x["aileron_max_deg"], x["rudder_max_deg"], x["rail_lateral_N"],
+                      "да" if x["ok"] else "НЕТ"] for x in cw["cases"]],
+                    ["Ветер, м/с", "β схода, °", "β макс., °", "γ макс., °", "ψ макс., °", "Сдвиг, м", "δэ, °", "δн, °",
+                     "Бок. нагрузка, Н", "Старт"]))
+    fl = fig_lateral(r)
+    if fl is not None:
+        s.append(_img(fl))
+    s.append("<h2>Отказные и нерасчётные случаи</h2><p>Справочно (в заключение не входят): последствия отказов "
+             "для выбора мер — аварийного прекращения пуска, контроля воспламенения, зон безопасности.</p>")
+    s.append(_table([[x["case"], x["V_burnout_over_VS"], x["min_height_m"], x["alpha_max_deg"], x["bank_max_deg"],
+                      x["heading_max_deg"], "падение" if x["crashed"] else ("да" if x["ok"] else "НЕТ: " + ", ".join(x["failed"]))]
+                     for x in r["failures"]],
+                    ["Случай", "V/VS выгор.", "H мин, м", "α max, °", "γ max, °", "ψ max, °", "Старт"]))
+    s.append("<h2>Условия площадки</h2><p>Высота и температура воздуха меняют плотность (скорость сваливания), "
+             "заряд — при температуре воздуха, тяга — с учётом атмосферного давления.</p>")
+    s.append(_table([[x["altitude_m"], x["air_T_C"], x["rho"], x["VS_kt"], x["V_burnout_over_VS"], x["n_x_max"],
+                      x["alpha_max_deg"], "да" if x["ok"] else "НЕТ: " + ", ".join(x["failed"])] for x in r["sites"]],
+                    ["H, м", "t возд., °C", "ρ, кг/м³", "VS, kt", "V/VS выгор.", "nx", "α max, °", "Старт"]))
 
     s.append("<h2>Подбор ускорителя</h2>")
     rq = r["required"]
@@ -294,6 +413,16 @@ def build_pyro_html(r: dict) -> str:
     s.append(_table([[x["angle_deg"], x["min_height_m"], x["V_burnout_over_VS"], x["alpha_max_deg"], x["theta_dev_deg"],
                       "да" if x["ok"] else "НЕТ"] for x in r["launcher_study"]["angle"]],
                     ["Угол, °", "H мин, м", "V/VS выгор.", "α max, °", "Δθ, °", "Старт"]))
+    rl = r["checks"]["rail"]
+    if rl:
+        s.append("<h3>Прочность направляющей</h3><p>Консоль направляющей за опорой ПУ под максимальной реакцией "
+                 "опоры самолёта (нормальной и боковой).</p>")
+        s.append(_table([["Нагрузка на конце (норм. / бок.), Н", f"{rl['normal_N']:.0f} / {rl['lateral_N']:.0f}"],
+                         ["Вылет консоли, м", rl["overhang_m"]], ["Изгибающий момент, Н·м", rl["moment_Nm"]],
+                         ["Напряжение / допустимое, МПа", f"{rl['stress_MPa']:.0f} / {rl['allow_MPa']:.0f}"],
+                         ["Запас прочности", rl["safety_factor"]], ["Прогиб конца, мм", rl["deflection_mm"]],
+                         ["Угол поворота конца, ° (доп. 0.5)", rl["tip_slope_deg"]],
+                         ["Выполнено", "да" if rl["ok"] else "НЕТ"]], ["Параметр", "Значение"]))
 
     tl = r["thrust_line"]
     s.append("<h2>Линия тяги ускорителя</h2>")
@@ -309,30 +438,53 @@ def build_pyro_html(r: dict) -> str:
         d = r["input"]["dispersion"]
         s.append(f"<p>{mc['runs']} пусков со случайными отклонениями (1σ): тяга {d['thrust_pct']} %, время работы "
                  f"{d['burn_time_pct']} %, перекос {d['misalignment_deg']}°, смещение {1000 * d['offset_m']:.0f} мм, "
-                 f"масса {d['mass_pct']} %, Cmα {d['Cm_alpha_pct']} %, ветер {d['headwind_ms']} м/с, температура "
+                 f"масса {d['mass_pct']} %, Cmα {d['Cm_alpha_pct']} %, встречный ветер {d['headwind_ms']} м/с, "
+                 f"боковой ветер {d['crosswind_ms']} м/с (в пределах ограничений пуска по ветру), разнотяг "
+                 f"{d['imbalance_pct']} %, температура "
                  f"заряда {d['temperature_C']} °C. Успешно: {mc['success']} — вероятность {mc['probability']:.3f}, "
                  f"нижняя граница с доверием 95 % — {mc['probability_low95']:.3f}.</p>")
         if mc["failure_modes"]:
             s.append(_table([[k, v] for k, v in sorted(mc["failure_modes"].items(), key=lambda kv: -kv[1])],
                             ["Нарушенный критерий", "Число пусков"]))
         names = {"V_burnout_over_VS": "V/VS к выгоранию", "n_x_max": "nx макс.", "alpha_max_deg": "α макс., °",
-                 "min_height_m": "мин. высота, м", "theta_dev_deg": "Δθ, °", "case_impact_x_m": "падение корпуса, м"}
+                 "min_height_m": "мин. высота, м", "theta_dev_deg": "Δθ, °", "bank_max_deg": "крен макс., °",
+                 "sideslip_max_deg": "скольжение макс., °", "case_impact_x_m": "падение корпуса, м"}
         s.append(_table([[names[k], v["mean"], v["std"], v["min"], v["p01"], v["p99"], v["max"]]
                          for k, v in mc["stats"].items() if v],
                         ["Параметр", "Среднее", "σ", "Мин", "1 %", "99 %", "Макс"]))
         s.append(_img(fig_mc(r)))
+    ck = r["checks"]
+    s.append("<h2>Струя ускорителя и отделение корпуса</h2>")
+    pl, sp, jz = ck["plume"], ck["separation"], ck["jet_zone"]
+    rows = []
+    if pl.get("applicable"):
+        rows += [["Зазор от границы струи до ГО, м (треб.)", f"{pl['clearance_m']:.2f} ({pl['required_m']:.2f})"],
+                 ["Диаметр среза сопла, мм / полуугол струи, °", f"{1000 * pl['nozzle_exit_d_m']:.0f} / {pl['half_angle_deg']:.0f}"]]
+    else:
+        rows.append(["Струя и оперение", pl.get("note", "")])
+    if sp:
+        rows += [["Мин. зазор сброшенного корпуса до ГО, м (треб.)", f"{sp['min_clearance_m']:.2f} ({sp['required_m']:.2f})"],
+                 ["Время после сброса, с", sp["t_min_s"]], ["Скорость отталкивания, м/с", sp["separation_speed_ms"]]]
+    rows += [["Опасная зона струи за ПУ (u ≥ %.0f м/с), м" % jz["u_safe_ms"], f"{jz['length_m']:.0f} × {jz['width_m']:.0f}"],
+             ["Наклон струи к горизонту, ° / попадание на грунт, м за ПУ",
+              f"{jz['jet_down_angle_deg']:.0f} / {jz['ground_impingement_m']:.1f}"]]
+    s.append(_table(rows, ["Параметр", "Значение"]))
+    s.append(f"<p>{html.escape(jz['note'])}</p>")
+    s.append(_img(fig_separation(r)))
     if r.get("safety_zone"):
         z = r["safety_zone"]
         s.append("<h2>Зона безопасности</h2>")
         s.append(f"<p>Дальность падения сброшенного корпуса ускорителя: {z['case_impact_min_m']:.0f}…"
                  f"{z['case_impact_max_m']:.0f} м от пусковой установки по направлению пуска. Рекомендуемая "
                  f"запретная зона: <b>{z['recommended_zone_m']:.0f} м</b> ({html.escape(z['note'])}). "
-                 "Зону действия струи ускорителя за ПУ и разлёт при аварийном пуске определяйте по документации "
-                 "на ускоритель.</p>")
+                 f"За ПУ — зона действия струи {ck['jet_zone']['length_m']:.0f} м. Разлёт при аварийном пуске "
+                 "определяйте по документации на ускоритель.</p>")
     s.append("<footer>Расчёт выполнен по модели продольного движения (3 степени свободы) с участками движения по "
-             "направляющей и схода опор, квазистационарной внутренней баллистикой порохового двигателя и "
-             "полуэмпирической аэродинамикой. Не учитываются боковое движение, упругость направляющей и самолёта, "
-             "газодинамическое воздействие струи на ПУ и оперение. Результаты — для проектирования и подготовки "
+             "направляющей и схода опор и линеаризованной модели бокового движения, нестационарной внутренней "
+             "баллистикой порохового двигателя (без эрозионного горения) и полуэмпирической аэродинамикой. "
+             "Струя оценена коническим приближением, корпус двигателя — как тонкостенная оболочка, направляющая — "
+             "как консольная балка. Не учитываются упругость самолёта, газодинамическое воздействие струи на ПУ, "
+             "взаимодействие струи с крылом. Результаты — для проектирования и подготовки "
              "испытаний; окончательные параметры подтверждаются стендовыми и лётными испытаниями. "
              f"Время расчёта {m.get('runtime_s', 0):.1f} с.</footer>")
     body = "".join(s)

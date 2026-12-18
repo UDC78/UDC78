@@ -11,6 +11,7 @@ import numpy as np
 from .. import __version__
 from ..units import G0, KT
 from .motor import motor_curve
+from .checks import case_strength, jet_zone, plume, rail_strength, separation
 from .sim import Simulator, case_trajectory
 
 
@@ -98,7 +99,34 @@ def _with(cfg, path: str, value):
     return c
 
 
-def monte_carlo(cfg, base_T: float) -> dict:
+def _bisect_limit(ok, lo: float, hi: float, n: int = 10) -> float:
+    """Наибольшее x из [lo, hi], при котором ok(x) (ok(lo) предполагается истинным)."""
+    if ok(hi):
+        return hi
+    if not ok(lo):
+        return lo
+    for _ in range(n):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if ok(mid) else (lo, mid)
+    return lo
+
+
+def runs_needed(k: int, n: int, p_req: float) -> int | None:
+    """Число испытаний, при котором та же доля отказов подтвердит P ≥ p_req (нижняя граница 95 %)."""
+    if n == 0:
+        return None
+    q = 1 - k / n
+    if k / n < p_req:
+        return None
+    for m in range(n, 200001, max(1, n // 20)):
+        if _wilson_low(round(m * (1 - q)), m) >= p_req:
+            return m
+    return None
+
+
+def monte_carlo(cfg, base_T: float, limits: dict | None = None) -> dict:
+    """Статистические испытания; ветер ограничен эксплуатационными ограничениями пуска (limits)."""
+    lim = limits or {}
     ds = cfg.dispersion
     rng = np.random.default_rng(ds.seed)
     rows = []
@@ -112,7 +140,12 @@ def monte_carlo(cfg, base_T: float) -> dict:
               "offset_m": cfg.motor.offset_m + rng.normal(0, ds.offset_m),
               "mass_factor": 1 + rng.normal(0, ds.mass_pct / 100),
               "cma_factor": 1 + rng.normal(0, ds.Cm_alpha_pct / 100),
-              "headwind_ms": cfg.environment.headwind_ms + rng.normal(0, ds.headwind_ms)}
+              "headwind_ms": float(np.clip(cfg.environment.headwind_ms + rng.normal(0, ds.headwind_ms),
+                                           lim.get("tailwind_max_ms", -99) * -1, lim.get("headwind_max_ms", 99))),
+              "crosswind_ms": float(np.clip(cfg.environment.crosswind_ms + rng.normal(0, ds.crosswind_ms),
+                                            -lim.get("crosswind_max_ms", 99), lim.get("crosswind_max_ms", 99))),
+              "misalignment_lat_deg": cfg.motor.misalignment_lat_deg + rng.normal(0, ds.misalignment_deg),
+              "imbalance": rng.normal(0, ds.imbalance_pct / 100) if cfg.motor.count >= 2 else 0.0}
         kf = 1 + rng.normal(0, ds.thrust_pct / 100)
         kt = 1 + rng.normal(0, ds.burn_time_pct / 100)
         T_end = min(cfg.sim_time_s, cache[Tk]["burn_time_s"] * kt + 4.0)
@@ -122,7 +155,8 @@ def monte_carlo(cfg, base_T: float) -> dict:
         rows.append({"T_C": T, "thrust_scale": kf, "time_scale": kt, **{k: float(v) for k, v in ov.items()},
                      "ok": r["ok"], "crashed": r["crashed"], "V_burnout_over_VS": r["burnout"]["V_over_VS"],
                      "n_x_max": r["n_x_max"], "alpha_max_deg": r["alpha_max_deg"], "min_height_m": r["min_height_m"],
-                     "theta_dev_deg": r["theta_dev_deg"],
+                     "theta_dev_deg": r["theta_dev_deg"], "bank_max_deg": r["lateral"]["bank_max_deg"],
+                     "sideslip_max_deg": r["lateral"]["sideslip_max_deg"],
                      "failed": [c["name"] for c in r["checks"] if not c["ok"]],
                      "case_impact_x_m": ct["impact_x_m"] if ct else None})
     n = len(rows)
@@ -141,7 +175,8 @@ def monte_carlo(cfg, base_T: float) -> dict:
     return {"runs": n, "success": k, "probability": k / n if n else 0.0, "probability_low95": _wilson_low(k, n),
             "failure_modes": fails,
             "stats": {key: stats(key) for key in ("V_burnout_over_VS", "n_x_max", "alpha_max_deg", "min_height_m",
-                                                  "theta_dev_deg", "case_impact_x_m")},
+                                                  "theta_dev_deg", "bank_max_deg", "sideslip_max_deg",
+                                                  "case_impact_x_m")},
             "rows": rows}
 
 
@@ -202,6 +237,8 @@ def run_pyro(cfg, quick: bool = False) -> dict:
                      "V_burnout_over_VS": r["burnout"]["V_over_VS"], "alpha_max_deg": r["alpha_max_deg"],
                      "min_height_m": r["min_height_m"], "case_impact_x_m": ct["impact_x_m"] if ct else None})
     res["wind"] = wind
+    h_allow = _bisect_limit(lambda w: _quick(cfg, nom_curve, overrides={"headwind_ms": w})["ok"], 0.0, 25.0)
+    t_allow = _bisect_limit(lambda w: _quick(cfg, nom_curve, overrides={"headwind_ms": -w})["ok"], 0.0, 15.0)
     # пусковая установка
     rail = []
     for L in sorted({0.0, 1.0, 2.0, 3.0, 4.0, 6.0, cfg.launcher.rail_length_m}):
@@ -232,15 +269,77 @@ def run_pyro(cfg, quick: bool = False) -> dict:
     res["thrust_line"] = {"offset": off, "misalignment": mis,
                           "offset_allowed_m": [min(ok_off), max(ok_off)] if ok_off else None,
                           "misalignment_allowed_deg": [min(ok_mis), max(ok_mis)] if ok_mis else None}
+    # боковой ветер
+    cross = []
+    for w in sorted({0.0, 3.0, 5.0, 7.0, 10.0, 15.0, cfg.requirements.design_crosswind_ms}):
+        r = Simulator(cfg, nom_curve, overrides={"crosswind_ms": w}).run(dt=0.006, history=w == cfg.requirements.design_crosswind_ms)
+        row = {"crosswind_ms": w, "ok": r["ok"], **r["lateral"], "rail_lateral_N": r["shoe_load_max_N"]["lateral"],
+               "failed": [x["name"] for x in r["checks"] if not x["ok"]]}
+        if "history" in r:
+            row["history"] = {k: r["history"][k] for k in ("t", "phi", "beta", "psi", "y", "da", "dr")}
+        cross.append(row)
+    w_allow = _bisect_limit(lambda w: _quick(cfg, nom_curve, overrides={"crosswind_ms": w})["ok"], 0.0, 25.0)
+    res["crosswind"] = {"cases": cross, "allowed_ms": w_allow, "design_ms": cfg.requirements.design_crosswind_ms,
+                        "ok": w_allow >= cfg.requirements.design_crosswind_ms}
+    # отказные и нерасчётные случаи (справочно)
+    fail_cases = []
+
+    def _case(name, c_=cfg, curve=nom_curve, **ov):
+        r = Simulator(c_, curve, overrides=ov).run(dt=0.006, history=False)
+        fail_cases.append({"case": name, "ok": r["ok"], "crashed": r["crashed"],
+                           "V_burnout_over_VS": r["burnout"]["V_over_VS"], "min_height_m": r["min_height_m"],
+                           "alpha_max_deg": r["alpha_max_deg"], "bank_max_deg": r["lateral"]["bank_max_deg"],
+                           "heading_max_deg": r["lateral"]["heading_max_deg"],
+                           "failed": [x["name"] for x in r["checks"] if not x["ok"]]})
+    n_b = cfg.motor.count
+    if n_b >= 2:
+        _case("Отказ одного ускорителя", scales=[0.0] + [1.0] * (n_b - 1))
+        _case("Задержка воспламенения одного ускорителя 0.1 с", delays=[0.0] * (n_b - 1) + [0.1])
+        _case("Разнотяг ускорителей 10 %", imbalance=0.10)
+    else:
+        r_ = Simulator(cfg, nom_curve, thrust_scale=0.85).run(dt=0.006, history=False)
+        fail_cases.append({"case": "Недобор тяги ускорителя 15 %", "ok": r_["ok"], "crashed": r_["crashed"],
+                           "V_burnout_over_VS": r_["burnout"]["V_over_VS"], "min_height_m": r_["min_height_m"],
+                           "alpha_max_deg": r_["alpha_max_deg"], "bank_max_deg": r_["lateral"]["bank_max_deg"],
+                           "heading_max_deg": r_["lateral"]["heading_max_deg"],
+                           "failed": [x["name"] for x in r_["checks"] if not x["ok"]]})
+    if cfg.aircraft.engine_on:
+        _case("Отказ маршевого двигателя на старте", engine_on=False)
+    _case("Боковой перекос тяги 1°", misalignment_lat_deg=cfg.motor.misalignment_lat_deg + 1.0)
+    _case("Включение автопилота с задержкой 0.3 с",
+          c_=_with(cfg, "control.engage_delay_s", cfg.control.engage_delay_s + 0.3))
+    _case("Отказ автопилота", c_=_with(cfg, "control.autopilot", False))
+    res["failures"] = fail_cases
+    # условия площадки (высота и температура воздуха; заряд — при температуре воздуха)
+    sites = []
+    for alt, Ta in cfg.sites:
+        c2 = _with(_with(cfg, "environment.altitude_m", float(alt)), "environment.air_temperature_C", float(Ta))
+        cu = motor_curve(cfg.motor, float(Ta), float(alt))
+        r = Simulator(c2, cu).run(dt=0.006, history=False)
+        sites.append({"altitude_m": alt, "air_T_C": Ta, "rho": r["air_density"], "VS_kt": r["VS_kt"],
+                      "V_burnout_over_VS": r["burnout"]["V_over_VS"], "n_x_max": r["n_x_max"],
+                      "min_height_m": r["min_height_m"], "alpha_max_deg": r["alpha_max_deg"], "ok": r["ok"],
+                      "failed": [x["name"] for x in r["checks"] if not x["ok"]]})
+    res["sites"] = sites
     # потребная тяга: на холодном заряде (минимальная тяга)
     T_cold = min(curves)
     T_hot = max(curves)
     res["required"] = {"cold_T_C": T_cold, "hot_T_C": T_hot, **required_thrust(cfg, curves[T_cold], curves[T_hot])}
+    # инженерные проверки
+    hot = curves[T_hot]
+    res["checks"] = {"case_strength": case_strength(cfg, curves, cfg.dispersion.thrust_pct),
+                     "plume": plume(cfg, nom_curve), "jet_zone": jet_zone(cfg, hot),
+                     "separation": separation(cfg, nom), "rail": rail_strength(cfg, nom)}
     res["design_chart"] = design_chart(cfg, nom_curve, 9 if quick else 13)
     # статистика
     if quick:
         cfg = _with(cfg, "dispersion.runs", min(cfg.dispersion.runs, 40))
-    res["monte_carlo"] = monte_carlo(cfg, T0)
+    # эксплуатационные ограничения по ветру: с запасом 10 % от предельных значений, боковой — не более расчётного
+    limits = {"headwind_max_ms": math.floor(0.9 * h_allow * 2) / 2, "tailwind_max_ms": math.floor(0.9 * t_allow * 2) / 2,
+              "crosswind_max_ms": min(cfg.requirements.design_crosswind_ms, math.floor(0.9 * w_allow * 2) / 2),
+              "headwind_allowed_ms": h_allow, "tailwind_allowed_ms": t_allow, "crosswind_allowed_ms": w_allow}
+    res["wind_limits"] = limits
+    res["monte_carlo"] = monte_carlo(cfg, T0, limits)
     mc = res["monte_carlo"]
     impacts = [r["case_impact_x_m"] for r in mc["rows"] if r["case_impact_x_m"] is not None]
     nom_imp = res["case"]["impact_x_m"] if res["case"] else None
@@ -265,15 +364,37 @@ def run_pyro(cfg, quick: bool = False) -> dict:
     elif mc["probability_low95"] >= p_req:
         concl.append((txt, True))
     elif mc["probability"] >= p_req:
-        need = n_need if mc["success"] == mc["runs"] else "больше"
-        concl.append((txt + f" — не подтверждено: мало испытаний (без отказов нужно ≥ {need})", None))
+        k_f = mc["runs"] - mc["success"]
+        need = n_need if k_f == 0 else runs_needed(mc["success"], mc["runs"], p_req)
+        mc["runs_needed"] = need
+        tail = (f"без отказов нужно ≥ {need}" if k_f == 0 else
+                f"при той же доле отказов ({k_f} из {mc['runs']}) нужно ≈ {need}" if need else
+                "устраните причины отказов")
+        concl.append((txt + f" — не подтверждено: мало испытаний ({tail})", None))
     else:
         concl.append((txt, False))
+    concl.append((f"Боковой ветер {cfg.requirements.design_crosswind_ms:.0f} м/с "
+                  f"(допустимый {res['crosswind']['allowed_ms']:.1f} м/с)", res["crosswind"]["ok"]))
+    for x in sites:
+        concl.append((f"Площадка H = {x['altitude_m']:.0f} м, t = {x['air_T_C']:.0f} °C", x["ok"]))
+    ck = res["checks"]
+    if ck["case_strength"]:
+        concl.append((f"Прочность корпуса двигателя (η = {ck['case_strength']['safety_factor']:.2f})",
+                      ck["case_strength"]["ok"]))
+    if ck["plume"]["applicable"]:
+        concl.append((f"Струя ускорителя не задевает оперение (зазор {ck['plume']['clearance_m']:.2f} м)",
+                      ck["plume"]["ok"]))
+    if ck["separation"]:
+        concl.append((f"Сброшенный корпус проходит мимо оперения (зазор {ck['separation']['min_clearance_m']:.2f} м)",
+                      ck["separation"]["ok"]))
+    if ck["rail"]:
+        concl.append((f"Прочность и жёсткость направляющей (σ = {ck['rail']['stress_MPa']:.0f} МПа)", ck["rail"]["ok"]))
     if res["required"]["found"]:
         concl.append(("Запас по тяге на холодном заряде ≥ 0", res["required"]["margin_pct"] >= 0))
     else:
         concl.append(("Подходящая тяга ускорителя на холодном заряде найдена", False))
-    res["conclusion"] = [{"item": a, "ok": b if b is None else bool(b)} for a, b in concl]
+    concl = [(a, None if b is None else bool(b)) for a, b in concl]
+    res["conclusion"] = [{"item": a, "ok": b} for a, b in concl]
     res["ok"] = all(b is True for _, b in concl)
     res["status"] = ("ok" if res["ok"] else
                      "fail" if any(b is False for _, b in concl) else "unconfirmed")
@@ -304,4 +425,8 @@ def _summary(r) -> dict:
         s["Вероятность успешного старта (Монте-Карло)"] = f"{mc['probability']:.3f} (≥ {mc['probability_low95']:.3f} с дов. 95 %)"
     if "safety_zone" in r:
         s["Зона падения корпуса ускорителя, м"] = r["safety_zone"]["recommended_zone_m"]
+    wl = r["wind_limits"]
+    s["Ограничения пуска по ветру (встречный / попутный / боковой), м/с"] = \
+        f"{wl['headwind_max_ms']:.1f} / {wl['tailwind_max_ms']:.1f} / {wl['crosswind_max_ms']:.1f}"
+    s["Опасная зона струи за ПУ, м"] = r["checks"]["jet_zone"]["length_m"]
     return s

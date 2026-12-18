@@ -9,7 +9,11 @@
     "friction": 0.05,
     "mount_incidence_deg": 2.0,
     "shoe_front_m": 0.25,
-    "shoe_rear_m": -0.35
+    "shoe_rear_m": -0.35,
+    "rail_overhang_m": 0.8,
+    "rail_EI_Nm2": 1600000.0,
+    "rail_W_m3": 4.5e-05,
+    "rail_sigma_allow_MPa": 240
   },
   "motor": {
     "mode": "grain",
@@ -46,7 +50,16 @@
     "jettison_delay_s": 0.3,
     "case_cd": 0.9,
     "case_diameter_m": 0.12,
-    "case_length_m": 0.6
+    "case_length_m": 0.6,
+    "z_from_cg_m": -0.25,
+    "case_outer_diameter_m": 0.12,
+    "case_wall_m": 0.003,
+    "case_sigma_b_MPa": 600,
+    "case_safety_factor": 1.5,
+    "separation_speed_ms": 1.0,
+    "misalignment_lat_deg": 0.0,
+    "igniter_pressure_MPa": 1.5,
+    "free_volume_l": 0.1
   },
   "environment": {
     "altitude_m": 0.0,
@@ -67,7 +80,8 @@
     "min_height_m": 0.5,
     "max_theta_dev_deg": 15.0,
     "alpha_margin_deg": 2.0,
-    "min_success_probability": 0.99
+    "min_success_probability": 0.99,
+    "design_crosswind_ms": 7
   },
   "dispersion": {
     "runs": 300,

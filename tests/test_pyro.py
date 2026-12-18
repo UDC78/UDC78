@@ -47,10 +47,17 @@ def test_grain_ballistics():
     vol = g.segments * math.pi / 4 * (g.outer_diameter_m**2 - g.inner_diameter_m**2) * g.segment_length_m
     assert c["propellant_kg"] == pytest.approx(pr.density * vol)
     # равновесное давление по Kn: p = (ρ·a·Kn·c*)^(1/(1−n))
-    kn = c["Kn_range"][0]
-    p_kn = (pr.density * pr.burn_a * math.exp(pr.temp_sensitivity * (15 - pr.T_ref_C)) * kn * pr.c_star) \
-        ** (1 / (1 - pr.burn_n))
-    assert min(np.asarray(c["p"])[np.asarray(c["p"]) > 0]) == pytest.approx(p_kn, rel=0.02)
+    def p_eq(kn):
+        return (pr.density * pr.burn_a * math.exp(pr.temp_sensitivity * (15 - pr.T_ref_C)) * kn * pr.c_star) \
+            ** (1 / (1 - pr.burn_n))
+    p, t = np.asarray(c["p"]), np.asarray(c["t"])
+    # нестационарная камера: старт с давления воспламенителя, выход на равновесие за несколько τ
+    assert p[0] == pytest.approx(m.igniter_pressure_MPa * 1e6, rel=0.05)
+    assert 0 < c["ignition_rise_s"] < 0.1 and c["tail_off_s"] > 0
+    i = int(np.searchsorted(t, c["ignition_rise_s"] + 10 * c["chamber_time_constant_ms"] / 1000))
+    assert p_eq(c["Kn_range"][0]) * 0.97 < p[i] < p_eq(c["Kn_range"][1]) * 1.03
+    assert c["pc_max_MPa"] * 1e6 < p_eq(c["Kn_range"][1]) * 1.03
+    assert c["port_throat_ratio"] > 2
     assert 200 < c["isp_s"] < 260
     # горячий заряд — выше давление и тяга, короче работа; импульс почти тот же
     hot, cold = motor_curve(m, 50.0), motor_curve(m, -40.0)
@@ -134,8 +141,21 @@ def test_pyro_analysis(target):
     assert all(b >= a for a, b in zip(v, v[1:]))
     html = build_pyro_html(target)
     for key in ("Пороховой ускоритель", "Номинальный старт", "Нагрузки", "Подбор ускорителя",
-                "Монте-Карло", "Зона безопасности"):
+                "Монте-Карло", "Зона безопасности", "Боковое движение", "Отказные", "Условия площадки",
+                "Струя ускорителя", "Прочность корпуса", "Прочность направляющей"):
         assert key in html
+    # новые расчёты
+    cw = target["crosswind"]
+    assert cw["allowed_ms"] >= cw["design_ms"] and cw["ok"]
+    betas = [x["sideslip_max_deg"] for x in cw["cases"]]
+    assert betas[0] == 0 and all(b >= a - 1e-9 for a, b in zip(betas, betas[1:]))
+    fails = {x["case"]: x for x in target["failures"]}
+    one = fails["Отказ одного ускорителя"]
+    assert not one["ok"] and one["heading_max_deg"] > 30       # несимметричная тяга разворачивает самолёт
+    rho = [x["rho"] for x in target["sites"]]
+    assert rho[0] > rho[1] > rho[2] > rho[3]                     # холод → жара → высокогорье
+    ck = target["checks"]
+    assert ck["case_strength"]["ok"] and ck["plume"]["ok"] and ck["separation"]["ok"] and ck["rail"]["ok"]
 
 
 def test_config_from_aircraft_and_validation(tmp_path):
@@ -186,3 +206,65 @@ def test_api_pyro(tmp_path):
         assert e.value.code == 400
     finally:
         srv.shutdown()
+
+
+# ---------------------------------------------------------------- боковое движение и проверки
+
+def _tgt():
+    return PyroConfig.load(EX / "pyro_target.json")
+
+
+def test_lateral_symmetry_and_crosswind():
+    cfg = _tgt()
+    c = motor_curve(cfg.motor, 15, cfg.environment.altitude_m)
+    sym = Simulator(cfg, c).run(history=False)["lateral"]
+    assert sym["bank_max_deg"] == 0 and sym["y_end_m"] == 0
+    r = Simulator(cfg, c, overrides={"crosswind_ms": 8}).run(history=False)
+    lat = r["lateral"]
+    assert r["exit"]["beta_deg"] < -10                        # ветер слева направо: β < 0 на сходе
+    assert lat["heading_max_deg"] > 2 and lat["bank_max_deg"] > 0.5
+    assert r["shoe_load_max_N"]["lateral"] > 0
+
+
+def test_booster_asymmetry_yaw():
+    cfg = _tgt()
+    c = motor_curve(cfg.motor, 15, cfg.environment.altitude_m)
+    r = Simulator(cfg, c, overrides={"imbalance": 0.1}).run()
+    # левый (y > 0 — правый борт) сильнее → нос влево, ψ < 0
+    assert min(r["history"]["psi"]) < -1 and max(r["history"]["psi"]) < 0.5
+    rd = Simulator(cfg, c, overrides={"delays": [0.0, 0.1]}).run(history=False)
+    assert rd["lateral"]["heading_max_deg"] > 1
+
+
+def test_air_density_and_case_strength():
+    from aerocalc.pyro.checks import case_strength, jet_zone, rail_strength
+    from aerocalc.pyro.sim import air_density
+    cfg = _tgt()
+    cfg.environment.altitude_m = 0
+    cfg.environment.air_temperature_C = 45.0
+    assert air_density(cfg.environment) == pytest.approx(101325 / (287.05 * 318.15), rel=1e-3)
+    m = cfg.motor
+    m.case_outer_diameter_m, m.case_wall_m, m.case_sigma_b_MPa = 0.1, 0.002, 400
+    cs = case_strength(cfg, {}, 3.0)
+    assert cs["p_burst_MPa"] == pytest.approx(2 * 0.002 * 400 / 0.096)
+    assert cs["safety_factor"] == pytest.approx(cs["p_burst_MPa"] / m.case_mass_max_pressure_MPa)
+    # стенка потребной толщины даёт ровно требуемый коэффициент
+    m.case_wall_m = cs["wall_required_m"]
+    assert case_strength(cfg, {}, 3.0)["safety_factor"] == pytest.approx(m.case_safety_factor, rel=1e-6)
+    jz = jet_zone(cfg, {"F_max_N": 2000.0})
+    assert jz["length_m"] == pytest.approx(7 * math.sqrt(2000 / air_density(cfg.environment)) / 20 * math.sqrt(2))
+    rl = rail_strength(cfg, {"shoe_load_max_N": {"front": 300.0, "rear": 400.0, "lateral": 0.0}})
+    L = cfg.launcher.rail_overhang_m
+    assert rl["deflection_mm"] == pytest.approx(1000 * 400 * L**3 / (3 * cfg.launcher.rail_EI_Nm2))
+
+
+def test_plume_hits_low_tail():
+    from aerocalc.pyro.checks import plume
+    cfg = _tgt()
+    c = motor_curve(cfg.motor, 15)
+    assert plume(cfg, c)["ok"]
+    # оперение на продолжении оси струи
+    m, a = cfg.motor, cfg.aircraft
+    ang = math.radians(m.angle_deg)
+    a.tail_z_m = m.z_from_cg_m + (a.tail_x_m - m.x_from_cg_m) * math.tan(ang)
+    assert not plume(cfg, c)["ok"]
