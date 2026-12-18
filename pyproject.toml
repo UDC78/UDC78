@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aerocalc"
-version = "2.1.0"
+version = "2.2.0"
 description = "Комплексный расчёт характеристик самолёта: CFD (панельный метод, VLM), каталог профилей с вязкими полярами, МКЭ крыла, ЛТХ, сваливание, V-n, устойчивость, пиростарт, экспорт в ANSYS"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,19 +12,21 @@ dependencies = ["numpy>=1.24", "matplotlib>=3.7"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
-exe = ["pyinstaller>=6"]
+exe = ["pyinstaller>=6", "pywebview>=5"]
+desktop = ["pywebview>=5"]
 
 [project.scripts]
 aerocalc = "aerocalc.cli:main"
 
 [project.gui-scripts]
 aerocalc-gui = "aerocalc.gui:main"
+aerocalc-app = "aerocalc.desktop:main"
 
 [tool.setuptools]
 packages = ["aerocalc", "aerocalc.pyro"]
 
 [tool.setuptools.package-data]
-aerocalc = ["data/*.gz", "data/neuralfoil/*"]
+aerocalc = ["data/*.gz", "data/neuralfoil/*", "data/*.html", "data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

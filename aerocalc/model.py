@@ -367,20 +367,22 @@ class Aircraft:
 
     # --- сериализация -------------------------------------------------
     @classmethod
-    def from_dict(cls, data: dict) -> "Aircraft":
-        return _build(cls, data, "aircraft")
-
-    @classmethod
-    def load(cls, path: str | Path) -> "Aircraft":
-        with open(path, encoding="utf-8") as f:
-            ac = cls.from_dict(json.load(f))
-        ac._base_dir = str(Path(path).resolve().parent)      # для относительных путей 3D-моделей
+    def from_dict(cls, data: dict, base_dir: str | Path | None = None) -> "Aircraft":
+        ac = _build(cls, data, "aircraft")
+        if base_dir is None:
+            return ac
+        ac._base_dir = str(Path(base_dir).resolve())       # для относительных путей 3D-моделей
         af = ac.wing.airfoil
         if af.lower().endswith(".dat") and not Path(af).is_absolute():
             cand = Path(ac._base_dir) / af                 # файл профиля рядом с исходными данными
             if cand.exists():
                 ac.wing.airfoil = str(cand)
         return ac
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Aircraft":
+        with open(path, encoding="utf-8") as f:
+            return cls.from_dict(json.load(f), Path(path).resolve().parent)
 
     def to_dict(self) -> dict:
         return asdict(self)

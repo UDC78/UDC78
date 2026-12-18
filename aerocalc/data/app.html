@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>AeroCalc</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0f1720;--side:#0b1118;--panel:#16212d;--panel2:#1c2a38;--line:#263646;--text:#dfe8f1;--mute:#8aa0b4;
+--acc:#3fa7ff;--acc2:#1f7fd6;--ok:#3ccf8e;--warn:#f3b13c;--bad:#ff5d6c;--mod:#ffd479}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+#app{display:grid;grid-template-columns:220px 1fr;height:100vh}
+nav{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px}
+.logo{display:flex;align-items:center;gap:10px;padding:4px 8px 18px;font-weight:700;font-size:18px;letter-spacing:.3px}
+.logo svg{flex:none}
+.logo small{display:block;font-weight:400;font-size:11px;color:var(--mute)}
+nav a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:var(--mute);text-decoration:none;cursor:pointer;user-select:none}
+nav a:hover{background:#15202b;color:var(--text)}
+nav a.on{background:#14304b;color:#fff}
+nav a i{width:18px;text-align:center;font-style:normal}
+nav .sp{flex:1}
+#cur{font-size:12px;color:var(--mute);padding:8px 10px;border-top:1px solid var(--line);word-break:break-all}
+#cur b{color:var(--text);font-weight:600}
+main{overflow:auto;position:relative}
+.page{display:none;padding:22px 26px;max-width:1500px}
+.page.on{display:block}
+.page.full{max-width:none;height:100%;padding:0}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:22px 0 10px}
+.sub{color:var(--mute);margin:0 0 18px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:7px 13px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#3b5268;background:#223344}
+.btn.pri{background:var(--acc2);border-color:var(--acc2);color:#fff}
+.btn.pri:hover{background:var(--acc)}
+.btn.sm{padding:4px 9px;font-size:12.5px}
+.btn:disabled{opacity:.45;cursor:default}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card.click{cursor:pointer}
+.card.click:hover{border-color:var(--acc2)}
+.card h3{margin:0 0 4px;font-size:15px}
+.card p{margin:0;color:var(--mute);font-size:13px}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:#203245;color:#9cc7ef;margin-right:4px}
+.tag.ok{background:#173a2c;color:var(--ok)}.tag.bad{background:#40202a;color:var(--bad)}.tag.warn{background:#3d321a;color:var(--warn)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:12.5px;position:sticky;top:0;background:var(--panel)}
+tr.sel td{background:#14304b}
+tbody tr:hover td{background:#18293a}
+input[type=text],input[type=number],select,textarea{background:#0e161f;border:1px solid var(--line);border-radius:6px;padding:6px 8px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
+textarea{width:100%;font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px}
+/* редактор самолёта */
+#ed{display:grid;grid-template-columns:230px 1fr 320px;gap:16px;align-items:start}
+#secs{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px;position:sticky;top:0;max-height:calc(100vh - 150px);overflow:auto}
+#secs div{padding:6px 9px;border-radius:6px;cursor:pointer;font-size:13.5px;display:flex;justify-content:space-between}
+#secs div.child{padding-left:22px;font-size:13px;color:#b8c7d5}
+#secs div:hover{background:#1b2a3a}
+#secs div.on{background:#14304b;color:#fff}
+#secs div em{font-style:normal;color:var(--mod);font-size:11px}
+#form{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;min-height:300px}
+#form h3{margin:0 0 4px}
+#form .doc{color:var(--mute);font-size:13px;margin:0 0 12px}
+.fld{display:grid;grid-template-columns:minmax(180px,1.1fr) minmax(140px,1fr) 64px;gap:10px;align-items:center;padding:5px 0;border-bottom:1px dashed #213040}
+.fld label{font-size:13.5px}
+.fld label small{display:block;color:var(--mute);font-size:11.5px}
+.fld .u{color:var(--mute);font-size:12px}
+.fld input[type=text],.fld input[type=number],.fld select{width:100%}
+.fld.mod label{color:var(--mod)}
+.fld.mod input,.fld.mod select{border-color:#7a6430}
+.fld.big{grid-template-columns:1fr}
+.fld.bad input{border-color:var(--bad)}
+.grp{color:var(--acc);font-size:12px;text-transform:uppercase;letter-spacing:.6px;margin:16px 0 4px}
+#side{position:sticky;top:0;display:flex;flex-direction:column;gap:12px}
+.kv td{padding:4px 6px;font-size:13px}
+.kv td:last-child{text-align:right;white-space:nowrap}
+.msg{font-size:13px;padding:6px 9px;border-radius:6px;margin:4px 0}
+.msg.e{background:#3a1b23;color:#ffb3bb}.msg.w{background:#352b16;color:#ffd98a}.msg.i{background:#15283a;color:#a9d3ff}
+/* журнал и результаты */
+#log{background:#070c11;border:1px solid var(--line);border-radius:8px;padding:10px 12px;height:300px;overflow:auto;font:12.5px/1.4 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;color:#b9d0e3}
+.job{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.job:hover{background:#18293a}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;background:#557}
+.dot.running,.dot.queued{background:var(--warn);animation:bl 1s infinite}.dot.done{background:var(--ok)}.dot.error{background:var(--bad)}
+@keyframes bl{50%{opacity:.3}}
+#resv{display:grid;grid-template-columns:300px 1fr;height:100vh}
+#reslist{border-right:1px solid var(--line);overflow:auto;padding:16px 12px;background:var(--panel)}
+#reslist .r{padding:8px 9px;border-radius:7px;margin-bottom:6px;background:#132030;border:1px solid transparent}
+#reslist .r b{display:block;font-size:13.5px}
+#reslist .r small{color:var(--mute)}
+#reslist .r a{display:inline-block;margin:5px 6px 0 0;font-size:12.5px;color:#8fc9ff;cursor:pointer}
+#reslist .r a.on{color:#fff;font-weight:600}
+#resmain{display:flex;flex-direction:column;min-width:0}
+#restool{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+#restool span{flex:1;color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#frame{flex:1;border:0;background:#fff;width:100%}
+.empty{display:flex;align-items:center;justify-content:center;flex:1;color:var(--mute)}
+/* профили */
+#afgrid{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
+#aftable{max-height:calc(100vh - 220px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+#aftable td{font-size:13px;padding:4px 8px}
+#afprev{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;position:sticky;top:0}
+#afsvg{width:100%;height:140px;background:#0b131b;border-radius:8px}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px}
+.filters label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:3px}
+.filters input[type=number]{width:80px}
+/* модальное окно */
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:50}
+#modal.on{display:flex}
+#modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;width:min(560px,92vw)}
+#modal h3{margin:0 0 12px}
+#modal .rows{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+#modal .rows label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+#modal .rows input,#modal .rows select{width:100%}
+#toast{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:60}
+#toast div{background:#1d3147;border:1px solid #2e4c6b;padding:9px 14px;border-radius:8px;max-width:420px;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#toast div.e{background:#45202a;border-color:#7d2f3d}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.muted{color:var(--mute)}
+code{background:#0e161f;padding:1px 5px;border-radius:4px}
+.calc .card{display:flex;flex-direction:column;gap:8px}
+.calc .card .opts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--mute)}
+.calc .card .btn{align-self:flex-start}
+@media (max-width:1200px){#ed{grid-template-columns:200px 1fr}#side{grid-column:1/-1;position:static}}
+</style>
+</head>
+<body>
+<div id="app">
+<nav>
+  <div class="logo"><svg width="30" height="30" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#14304b"/><path d="M8 36 L30 30 L38 10 L43 10 L40 30 L56 27 L58 31 L40 36 L42 50 L38 52 L31 38 L8 40 Z" fill="#3fa7ff"/></svg>
+    <div>AeroCalc<small>версия __VERSION__</small></div></div>
+  <a data-p="home"><i>⌂</i>Главная</a>
+  <a data-p="aircraft"><i>✈</i>Самолёт</a>
+  <a data-p="calc"><i>▶</i>Расчёты</a>
+  <a data-p="results"><i>▤</i>Результаты</a>
+  <a data-p="airfoils"><i>◠</i>Профили крыла</a>
+  <a data-p="pyro"><i>➶</i>Пиростарт</a>
+  <a data-p="projects"><i>▦</i>Проекты</a>
+  <div class="sp"></div>
+  <a data-p="about"><i>ⓘ</i>О программе</a>
+  <div id="cur">Файл не открыт</div>
+</nav>
+<main>
+
+<!-- ГЛАВНАЯ -->
+<section class="page" id="p-home">
+  <h1>AeroCalc</h1>
+  <p class="sub">Расчёт характеристик самолёта: аэродинамика, лётные характеристики, сваливание, нагрузки, МКЭ крыла, аэроупругость, ресурс, динамика полёта, ветер, CFD-визуализация, пиротехнический старт.</p>
+  <div class="bar">
+    <button class="btn pri" onclick="newAircraft()">Новый самолёт</button>
+    <button class="btn" onclick="openDialog()">Открыть файл…</button>
+    <button class="btn" onclick="revealWork()">Рабочая папка</button>
+  </div>
+  <h2>Примеры самолётов</h2>
+  <div class="cards" id="exAc"></div>
+  <h2>Примеры пиростарта</h2>
+  <div class="cards" id="exPy"></div>
+  <h2>Недавние файлы</h2>
+  <div id="recent" class="muted">—</div>
+</section>
+
+<!-- САМОЛЁТ -->
+<section class="page" id="p-aircraft">
+  <div class="bar">
+    <h1 style="margin:0 12px 0 0" id="acTitle">Самолёт</h1>
+    <button class="btn" onclick="openDialog()">Открыть…</button>
+    <button class="btn pri" onclick="save()">Сохранить</button>
+    <button class="btn" onclick="save(true)">Сохранить как…</button>
+    <button class="btn" onclick="checkNow(true)">Проверить</button>
+    <button class="btn" onclick="go('calc')">К расчётам ▶</button>
+    <span class="sp" style="flex:1"></span>
+    <input type="text" id="fsearch" placeholder="Поиск параметра…" style="width:220px">
+  </div>
+  <div id="ed">
+    <div id="secs"></div>
+    <div id="form"><p class="muted">Откройте файл самолёта или создайте новый.</p></div>
+    <div id="side">
+      <div class="card"><h3>Проверка</h3><div id="chk" class="muted">—</div></div>
+      <div class="card"><h3>Основные параметры</h3><table class="kv" id="drv"></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- РАСЧЁТЫ -->
+<section class="page" id="p-calc">
+  <h1>Расчёты</h1>
+  <p class="sub" id="calcFile">Сначала откройте или создайте самолёт.</p>
+  <div class="cards calc">
+    <div class="card"><h3>Полный расчёт</h3><p>Все модули: аэродинамика, ЛТХ, сваливание, V-n, МКЭ, флаттер, ресурс, динамика, ветер, винт, шасси, пиростарт. Отчёт, сводная ведомость и 3D.</p>
+      <div class="opts"><label><input type="checkbox" id="optQuick"> быстро (40 стат. пусков вместо 300)</label><label><input type="checkbox" id="optNoViewer"> без 3D</label></div>
+      <button class="btn pri" onclick="runCalc('analyze')">Запустить</button></div>
+    <div class="card"><h3>3D: CFD, МКЭ, ветер</h3><p>Давление и линии тока, сечения потока, напряжения и формы колебаний крыла, анимация порывов и бокового ветра.</p>
+      <div class="opts">M <input type="number" id="optMach" step="0.05" min="0" max="0.85" placeholder="авто" style="width:80px"></div>
+      <button class="btn pri" onclick="runCalc('flow')">Построить</button></div>
+    <div class="card"><h3>Ветер и порывы</h3><p>Порывы 1−cos, турбулентность Драйдена, сдвиг ветра, предельный боковой ветер, ветер на стоянке и при взлёте/посадке.</p>
+      <button class="btn pri" onclick="runCalc('wind')">Запустить</button></div>
+    <div class="card"><h3>Подбор диаметра винта</h3><p>Оптимум по выбранной цели с ограничениями по числу Маха конца лопасти и зазорам.</p>
+      <div class="opts">цель <select id="optGoal"><option value="climb">скороподъёмность</option><option value="takeoff">взлёт</option><option value="cruise">крейсер</option><option value="static">тяга на месте</option></select>
+        <label><input type="checkbox" id="optApply"> записать в файл</label></div>
+      <button class="btn pri" onclick="runCalc('prop-size')">Подобрать</button></div>
+    <div class="card"><h3>Экспорт в ANSYS</h3><p>Геометрия STL, журнал Fluent, макрос Mechanical APDL для вашей лицензии.</p>
+      <button class="btn pri" onclick="runCalc('ansys')">Подготовить</button></div>
+    <div class="card"><h3>Проверка исходных данных</h3><p>Ошибки и предупреждения без расчёта.</p>
+      <button class="btn" onclick="runCalc('check')">Проверить</button></div>
+    <div class="card"><h3>Исходные данные пиростарта</h3><p>Создать файл пиростарта из текущего самолёта (с расчётом заряда).</p>
+      <button class="btn" onclick="runCalc('pyro-init')">Создать</button></div>
+  </div>
+  <h2>Журнал</h2>
+  <div class="two">
+    <div><div id="log">—</div><div class="bar" style="margin-top:8px" id="jobOut"></div></div>
+    <div class="card" style="padding:4px 0;max-height:340px;overflow:auto" id="jobs"><p class="muted" style="padding:10px">Заданий пока нет.</p></div>
+  </div>
+</section>
+
+<!-- РЕЗУЛЬТАТЫ -->
+<section class="page full" id="p-results">
+  <div id="resv">
+    <div id="reslist"></div>
+    <div id="resmain">
+      <div id="restool"><span id="resname">Выберите отчёт слева</span>
+        <button class="btn sm" onclick="frameExternal()">Открыть в браузере</button>
+        <button class="btn sm" onclick="frameFolder()">Папка</button>
+        <button class="btn sm" onclick="loadResults()">Обновить</button></div>
+      <div class="empty" id="resempty">Здесь показываются отчёты и 3D-просмотр.</div>
+      <iframe id="frame" style="display:none"></iframe>
+    </div>
+  </div>
+</section>
+
+<!-- ПРОФИЛИ -->
+<section class="page" id="p-airfoils">
+  <h1>Профили крыла</h1>
+  <p class="sub">База UIUC (2174 профиля) и NACA 4/5 по формулам. Поляры — NeuralFoil.</p>
+  <div class="filters">
+    <label>Название<input type="text" id="afq" placeholder="naca, clark, s1223…" style="width:190px"></label>
+    <label>Толщина, % от<input type="number" id="aft1" value="0"></label><label>до<input type="number" id="aft2" value="100"></label>
+    <label>Кривизна, % от<input type="number" id="afc1" value="-20"></label><label>до<input type="number" id="afc2" value="30"></label>
+    <label>Re<select id="afre"><option>50000</option><option>100000</option><option selected>200000</option><option>500000</option><option>1000000</option></select></label>
+    <label>Сортировка<select id="afsort"><option value="ld">Cl/Cd max</option><option value="clmax">Cl max</option><option value="cdmin">Cd min</option><option value="thickness">толщина</option><option value="name">имя</option></select></label>
+    <button class="btn pri" onclick="afSearch()">Найти</button>
+  </div>
+  <div id="afgrid">
+    <div id="aftable"></div>
+    <div id="afprev"><h3 id="afname" style="margin:0 0 6px">—</h3>
+      <svg id="afsvg" viewBox="-0.03 -0.2 1.06 0.4" preserveAspectRatio="xMidYMid meet"></svg>
+      <table class="kv" id="afprops"></table>
+      <div class="bar" style="margin-top:10px">
+        <button class="btn pri" onclick="afPolars()">Поляры</button>
+        <button class="btn" onclick="afUse()">Поставить на крыло</button>
+        <button class="btn" onclick="afCompare()">Сравнить отмеченные</button>
+        <button class="btn" onclick="runJob({cmd:'airfoil-catalog',title:'Каталог профилей'},true)">Каталог</button>
+      </div>
+      <p class="muted" style="font-size:12.5px">Отметьте до 6 профилей флажками для сравнения. «Поставить на крыло» меняет профиль, толщину и Clmax в открытом самолёте (затем сохраните).</p>
+    </div>
+  </div>
+</section>
+
+<!-- ПИРОСТАРТ -->
+<section class="page" id="p-pyro">
+  <h1>Пиротехнический старт</h1>
+  <p class="sub" id="pyFile">Откройте файл пиростарта (пример — на главной) или создайте его из самолёта на странице «Расчёты».</p>
+  <div class="bar">
+    <button class="btn" onclick="openDialog('pyro')">Открыть…</button>
+    <button class="btn" onclick="pySave()">Сохранить</button>
+    <button class="btn pri" onclick="pyRun()">Рассчитать старт</button>
+    <label class="muted"><input type="checkbox" id="pyQuick"> быстро</label>
+    <button class="btn" onclick="pyMotor()">Характеристики ускорителя</button>
+  </div>
+  <textarea id="pyText" rows="30" spellcheck="false"></textarea>
+</section>
+
+<!-- ПРОЕКТЫ -->
+<section class="page" id="p-projects">
+  <h1>Проекты</h1>
+  <p class="sub">Проект хранит самолёт, заказчика, статус и историю расчётов.</p>
+  <div class="bar"><button class="btn pri" onclick="projNew()">Новый проект из текущего самолёта</button><button class="btn" onclick="loadProjects()">Обновить</button></div>
+  <div class="two">
+    <div class="card" style="padding:0"><table><thead><tr><th>Проект</th><th>Заказчик</th><th>Статус</th><th>Расчётов</th><th>Изменён</th></tr></thead><tbody id="projRows"></tbody></table></div>
+    <div class="card" id="projCard"><p class="muted">Выберите проект.</p></div>
+  </div>
+</section>
+
+<!-- О ПРОГРАММЕ -->
+<section class="page" id="p-about">
+  <h1>О программе</h1>
+  <p>AeroCalc __VERSION__ — инструмент предэскизного проектирования самолётов и расчёта пиротехнического старта.</p>
+  <div class="card" style="max-width:820px">
+    <h3>Рабочая папка</h3><p id="aboutWork"></p>
+    <h3 style="margin-top:14px">Точность</h3>
+    <p>Методы невязкие с эмпирическими поправками, балочная модель крыла, линейная динамика. Результаты не заменяют сертификационные расчёты, полноценные CFD/FEM и испытания. Для детального анализа используйте экспорт в ANSYS.</p>
+    <h3 style="margin-top:14px">Сторонние компоненты</h3>
+    <p>NeuralFoil — Peter Sharpe, лицензия MIT. Координаты профилей — UIUC Airfoil Coordinates Database (M. Selig). NumPy, Matplotlib, pywebview — открытые лицензии (BSD/PSF).</p>
+  </div>
+</section>
+</main>
+</div>
+
+<div id="modal"><div class="box"><h3 id="mTitle"></h3><div class="rows" id="mRows"></div>
+  <div class="bar" style="justify-content:flex-end;margin:0"><button class="btn" id="mNo">Отмена</button><button class="btn pri" id="mYes">OK</button></div></div></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const fieldByKey = {};
+const S = {info:null, schema:null, data:null, path:null, dirty:false, sec:"", job:null, logPos:0, frame:null,
+           af:null, afRows:[], afSel:new Set(), py:{path:null}, proj:null};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function api(path, body, method){
+  const r = await fetch("app/" + path, body === undefined && !method ? {} :
+    {method: method || "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({error: "ответ сервера не читается"}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function toast(t, err){ const d = document.createElement("div"); d.textContent = t; if (err) d.className = "e";
+  $("toast").appendChild(d); setTimeout(() => d.remove(), err ? 7000 : 3500); }
+async function safe(f){ try { return await f(); } catch(e){ toast(e.message, true); } }
+
+// ---------------------------------------------------------------- навигация
+function go(p){
+  document.querySelectorAll(".page").forEach(x => x.classList.toggle("on", x.id === "p-" + p));
+  document.querySelectorAll("nav a").forEach(x => x.classList.toggle("on", x.dataset.p === p));
+  if (p === "results") loadResults();
+  if (p === "projects") loadProjects();
+  if (p === "calc") refreshJobs();
+  if (p === "airfoils" && !S.afRows.length) afSearch();
+  location.hash = p;
+}
+document.querySelectorAll("nav a").forEach(a => a.onclick = () => go(a.dataset.p));
+
+// ---------------------------------------------------------------- модальные окна
+function modal(title, rows, ok="OK"){
+  return new Promise(res => {
+    $("mTitle").textContent = title;
+    $("mRows").innerHTML = rows.map((r, i) => `<label>${esc(r.label)}${r.options ?
+      `<select id="m${i}">${r.options.map(o => `<option value="${esc(o[0])}"${o[0]===r.value?" selected":""}>${esc(o[1])}</option>`).join("")}</select>` :
+      `<input type="text" id="m${i}" value="${esc(r.value || "")}">`}</label>`).join("");
+    $("mYes").textContent = ok;
+    $("modal").classList.add("on");
+    const first = $("m0"); if (first) { first.focus(); first.select && first.select(); }
+    const done = v => { $("modal").classList.remove("on"); $("mYes").onclick = $("mNo").onclick = null; res(v); };
+    $("mYes").onclick = () => done(rows.map((_, i) => $("m" + i).value));
+    $("mNo").onclick = () => done(null);
+    $("mRows").onkeydown = e => { if (e.key === "Enter") $("mYes").click(); if (e.key === "Escape") $("mNo").click(); };
+  });
+}
+async function askPath(kind, name, filter){
+  const r = await api("dialog", {kind, name, filter, dir: S.path ? S.path.replace(/[\\/][^\\/]*$/, "") : S.info.workdir});
+  if (r.native) return r.path;
+  const v = await modal(kind === "save" ? "Сохранить как" : "Открыть файл",
+    [{label: "Полный путь к файлу" + (filter === "dat" ? " (.dat)" : " (.json)"),
+      value: kind === "save" ? (S.info.workdir + sep() + (name || "aircraft.json")) : (S.path || S.info.workdir + sep())}]);
+  return v && v[0];
+}
+const sep = () => S.info.platform.startsWith("win") ? "\\" : "/";
+
+// ---------------------------------------------------------------- главная
+async function init(){
+  S.info = await api("info");
+  S.schema = await api("schema");
+  S.schema.sections.forEach(s => s.fields.forEach(f => fieldByKey[f.key] = f));
+  $("aboutWork").textContent = S.info.workdir;
+  const card = e => `<div class="card click" data-path="${esc(e.path)}"><h3>${esc(e.name)}</h3><p>${esc(e.description || e.file)}</p></div>`;
+  $("exAc").innerHTML = S.info.examples.filter(e => e.kind === "aircraft").map(card).join("");
+  $("exPy").innerHTML = S.info.examples.filter(e => e.kind === "pyro").map(card).join("");
+  document.querySelectorAll("#exAc .card, #exPy .card").forEach(c => c.onclick = () => openPath(c.dataset.path));
+  renderRecent();
+  go((location.hash || "#home").slice(1) || "home");
+  const op = new URLSearchParams(location.search).get("open");
+  if (op) { history.replaceState(null, "", location.pathname + location.hash); openPath(op); }
+}
+function renderRecent(){
+  const r = S.info.recent || [];
+  $("recent").innerHTML = r.length ? r.map(p => `<div><a href="#" data-p="${esc(p)}" style="color:#8fc9ff">${esc(p)}</a></div>`).join("") : "—";
+  $("recent").querySelectorAll("a").forEach(a => a.onclick = e => { e.preventDefault(); openPath(a.dataset.p); });
+}
+async function revealWork(){ await safe(() => api("reveal", {path: S.info.workdir})); }
+
+// ---------------------------------------------------------------- файлы
+async function openDialog(kind){
+  const p = await askPath("open"); if (p) openPath(p, kind);
+}
+async function openPath(path, prefer){
+  if (S.dirty && !confirm("Изменения в текущем самолёте не сохранены. Открыть другой файл?")) return;
+  const r = await safe(() => api("open", {path})); if (!r) return;
+  if (r.kind === "pyro" || prefer === "pyro") {
+    S.py.path = r.path; $("pyText").value = JSON.stringify(r.data, null, 2);
+    $("pyFile").innerHTML = "Файл: <code>" + esc(r.path) + "</code>"; go("pyro");
+  } else if (r.kind === "aircraft") {
+    loadAircraft(r.data, r.path); go("aircraft");
+  } else toast("Файл не похож на самолёт или пиростарт", true);
+  S.info = await api("info"); renderRecent();
+}
+async function newAircraft(){
+  if (S.dirty && !confirm("Изменения не сохранены. Создать новый самолёт?")) return;
+  const v = await modal("Новый самолёт", [{label: "Название", value: "Новый самолёт"}], "Создать"); if (!v) return;
+  const r = await safe(() => api("new", {name: v[0]})); if (!r) return;
+  loadAircraft(r.data, null); S.dirty = true; updCur(); go("aircraft");
+}
+function loadAircraft(data, path){
+  S.data = data; S.path = path; S.dirty = false; S.sec = "";
+  updCur(); renderSecs(); renderForm(); checkNow();
+}
+function updCur(){
+  const n = S.data ? (S.data.name || "без названия") : null;
+  $("cur").innerHTML = n ? `<b>${esc(n)}</b>${S.dirty ? " <span style='color:var(--mod)'>●</span>" : ""}<br>${esc(S.path || "не сохранён")}` : "Файл не открыт";
+  $("acTitle").textContent = n || "Самолёт";
+  $("calcFile").innerHTML = n ? `Самолёт: <b>${esc(n)}</b> — <code>${esc(S.path || "не сохранён")}</code>` : "Сначала откройте или создайте самолёт.";
+  document.title = "AeroCalc" + (n ? " — " + n + (S.dirty ? " *" : "") : "");
+}
+async function save(as){
+  if (!S.data) return toast("Нет открытого самолёта", true);
+  let p = S.path;
+  if (as || !p) { p = await askPath("save", (S.data.name || "aircraft").replace(/[^\wа-яА-ЯёЁ\-]+/g, "_") + ".json"); if (!p) return false; }
+  const r = await safe(() => api("save", {path: p, data: S.data, from: S.path})); if (!r) return false;
+  if (r.data) S.data = r.data;
+  S.path = r.path; S.dirty = false; updCur(); renderSecs(); toast("Сохранено: " + r.path); return true;
+}
+
+// ---------------------------------------------------------------- форма
+const getK = (o, k) => k.split(".").reduce((a, p) => a == null ? undefined : a[p], o);
+function setK(o, k, v){ const ps = k.split("."); let a = o;
+  ps.slice(0, -1).forEach(p => { if (a[p] == null || typeof a[p] !== "object") a[p] = {}; a = a[p]; }); a[ps[ps.length - 1]] = v; }
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function modCount(sec){ return sec.fields.filter(f => { const v = getK(S.data, f.key); return v !== undefined && !eq(v, f.default); }).length; }
+function renderSecs(){
+  if (!S.data) { $("secs").innerHTML = ""; return; }
+  $("secs").innerHTML = S.schema.sections.map(s => { const m = modCount(s);
+    return `<div data-k="${s.key}" class="${s.parent ? "child" : ""}${s.key === S.sec ? " on" : ""}">${esc(s.title)}${m ? `<em>${m}</em>` : ""}</div>`; }).join("")
+    + `<div data-k="__json" class="${S.sec === "__json" ? "on" : ""}">Компоненты и JSON</div>`;
+  $("secs").querySelectorAll("div").forEach(d => d.onclick = () => { S.sec = d.dataset.k; $("fsearch").value = ""; renderSecs(); renderForm(); });
+}
+function fieldHtml(f){
+  const v = getK(S.data, f.key), val = v === undefined ? f.default : v, mod = v !== undefined && !eq(v, f.default);
+  const id = "f_" + f.key.replace(/\./g, "__");
+  let inp;
+  if (f.type === "bool") inp = `<input type="checkbox" id="${id}"${val ? " checked" : ""}>`;
+  else if (f.options) inp = `<select id="${id}">${f.options.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(val) ? " selected" : ""}>${esc(o[1])}</option>`).join("")}${f.options.some(o => String(o[0]) === String(val)) ? "" : `<option selected value="${esc(val)}">${esc(val)}</option>`}</select>`;
+  else if (f.type === "json") return `<div class="fld big${mod ? " mod" : ""}" data-k="${f.key}"><label>${esc(f.label)}<small>${esc(f.hint || "")} (JSON)</small></label><textarea id="${id}" rows="7" spellcheck="false">${esc(JSON.stringify(val, null, 1))}</textarea></div>`;
+  else inp = `<input type="${f.type === "str" ? "text" : "number"}" id="${id}" step="any" value="${esc(val ?? "")}">`;
+  const hint = f.hint && f.hint !== f.unit ? `<small>${esc(f.hint)}</small>` : "";
+  return `<div class="fld${mod ? " mod" : ""}" data-k="${f.key}" title="${esc(f.key)} (по умолчанию: ${esc(JSON.stringify(f.default))})"><label>${esc(f.label)}${hint}</label>${inp}<span class="u">${esc(f.unit || "")}</span></div>`;
+}
+function renderForm(){
+  if (!S.data) return;
+  const q = $("fsearch").value.trim().toLowerCase();
+  if (S.sec === "__json" && !q) {
+    $("form").innerHTML = `<h3>Компоненты и полный JSON</h3><p class="doc">Подвески и 3D-модели (блок <code>components</code>: STL/OBJ, положение, поворот, масштаб, зеркало) и любые параметры, которых нет в формах. Кнопка «Применить» переносит текст в самолёт.</p>
+      <textarea id="rawJson" rows="34" spellcheck="false">${esc(JSON.stringify(S.data, null, 2))}</textarea>
+      <div class="bar" style="margin-top:8px"><button class="btn pri" id="rawApply">Применить</button><button class="btn" id="rawModel">Добавить 3D-модель…</button></div>`;
+    $("rawApply").onclick = () => { try { S.data = JSON.parse($("rawJson").value); markDirty(); renderSecs(); toast("Применено"); } catch(e){ toast("Ошибка JSON: " + e.message, true); } };
+    $("rawModel").onclick = addModel;
+    return;
+  }
+  let html = "";
+  if (q) {
+    S.schema.sections.forEach(s => { const fs = s.fields.filter(f => (f.label + " " + f.key + " " + (f.hint || "")).toLowerCase().includes(q));
+      if (fs.length) html += `<div class="grp">${esc(s.title)}</div>` + fs.map(fieldHtml).join(""); });
+    html = `<h3>Поиск: «${esc(q)}»</h3>` + (html || "<p class='muted'>Ничего не найдено</p>");
+  } else {
+    const s = S.schema.sections.find(x => x.key === S.sec) || S.schema.sections[0];
+    html = `<h3>${esc(s.title)}</h3>${s.doc ? `<p class="doc">${esc(s.doc)}</p>` : ""}` + s.fields.map(fieldHtml).join("");
+    const kids = S.schema.sections.filter(x => x.parent === s.key && x.key !== s.key);
+    if (kids.length) html += `<p class="doc" style="margin-top:12px">Подразделы: ${kids.map(k => `<a href="#" data-go="${k.key}" style="color:#8fc9ff">${esc(k.title)}</a>`).join(", ")}</p>`;
+  }
+  $("form").innerHTML = html;
+  $("form").querySelectorAll("a[data-go]").forEach(a => a.onclick = e => { e.preventDefault(); S.sec = a.dataset.go; renderSecs(); renderForm(); });
+  $("form").querySelectorAll(".fld").forEach(row => {
+    const k = row.dataset.k, f = fieldByKey[k], el = row.querySelector("input,select,textarea");
+    el.addEventListener("change", () => {
+      let v;
+      if (f.type === "bool") v = el.checked;
+      else if (f.type === "json") { try { v = JSON.parse(el.value); row.classList.remove("bad"); } catch(e){ row.classList.add("bad"); return toast("Ошибка JSON: " + e.message, true); } }
+      else if (f.type === "float" || f.type === "int") {
+        if (el.value.trim() === "") v = f.default;
+        else { v = Number(el.value.replace(",", ".")); if (!isFinite(v)) { row.classList.add("bad"); return; } if (f.type === "int") v = Math.round(v); }
+        row.classList.remove("bad");
+      } else v = el.value;
+      setK(S.data, k, v);
+      row.classList.toggle("mod", !eq(v, f.default));
+      markDirty(); renderSecs();
+    });
+  });
+}
+function markDirty(){ S.dirty = true; updCur(); clearTimeout(markDirty.t); markDirty.t = setTimeout(checkNow, 700); }
+$("fsearch").addEventListener("input", () => { clearTimeout(renderForm.t); renderForm.t = setTimeout(renderForm, 200); });
+async function addModel(){
+  const p = await askPath("open"); if (!p) return;
+  const v = await modal("3D-модель", [{label: "Файл модели (STL/OBJ)", value: p}, {label: "Название", value: "Подвеска"},
+    {label: "Единицы", value: "m", options: [["m","м"],["mm","мм"],["cm","см"],["in","дюймы"],["ft","футы"]]},
+    {label: "Положение X, Y, Z, м (через запятую)", value: "0, 0, 0"}, {label: "Зеркальная копия на другой консоли", value: "false", options: [["false","нет"],["true","да"]]},
+    {label: "Тип", value: "store", options: [["store","подвесной груз"],["body","элемент планера"],["visual","только показ"]]}], "Добавить");
+  if (!v) return;
+  S.data.components = S.data.components || [];
+  const pos = v[3].split(/[,; ]+/).filter(Boolean).map(Number);
+  S.data.components.push({name: v[1], file: v[0], units: v[2], position: [0, 1, 2].map(i => pos[i] || 0), mirror_y: v[4] === "true", kind: v[5]});
+  markDirty(); renderForm(); toast("Модель добавлена. Проверьте положение и сохраните.");
+}
+async function checkNow(show){
+  if (!S.data) return;
+  const r = await safe(() => api("check", {data: S.data, path: S.path})); if (!r) return;
+  const m = [...(r.errors || []).map(e => `<div class="msg e">${esc(e)}</div>`), ...(r.warnings || []).map(w => `<div class="msg w">${esc(w)}</div>`)];
+  $("chk").innerHTML = m.length ? m.join("") : `<div class="msg i">Ошибок нет</div>`;
+  $("drv").innerHTML = (r.derived || []).map(d => `<tr><td>${esc(d[0])}</td><td>${esc(d[1])} <span class="muted">${esc(d[2])}</span></td></tr>`).join("");
+  if (show) toast(r.errors && r.errors.length ? "Есть ошибки в исходных данных" : "Проверка пройдена", r.errors && r.errors.length);
+}
+
+// ---------------------------------------------------------------- расчёты
+async function ensureSaved(){
+  if (!S.data) { toast("Сначала откройте или создайте самолёт", true); return false; }
+  if (S.dirty || !S.path) return await save();
+  return true;
+}
+async function runCalc(cmd){
+  if (!await ensureSaved()) return;
+  const args = [];
+  if (cmd === "analyze") { if ($("optQuick").checked) args.push("--quick"); if ($("optNoViewer").checked) args.push("--no-viewer"); }
+  if (cmd === "flow" && $("optMach").value) args.push("--mach", $("optMach").value);
+  if (cmd === "prop-size") { args.push("--goal", $("optGoal").value); if ($("optApply").checked) args.push("--apply"); }
+  const titles = {analyze: "Полный расчёт", flow: "3D: CFD, МКЭ, ветер", wind: "Ветер и порывы", "prop-size": "Подбор винта",
+                  ansys: "Экспорт в ANSYS", check: "Проверка", "pyro-init": "Исходные данные пиростарта"};
+  runJob({cmd, path: S.path, args, title: titles[cmd] + " — " + (S.data.name || "")});
+}
+async function runJob(b, openWhenDone){
+  const j = await safe(() => api("run", b)); if (!j) return;
+  S.job = j.id; S.logPos = 0; S.openWhenDone = openWhenDone ? j.id : null; S.after = b.cmd;
+  $("log").textContent = ""; if (!openWhenDone) go("calc"); else toast("Расчёт запущен: " + j.title);
+  poll();
+}
+async function poll(){
+  if (!S.job) return;
+  const j = await api("job/" + S.job + "?from=" + S.logPos).catch(() => null);
+  if (!j) return;
+  if (j.log) { $("log").textContent += j.log; $("log").scrollTop = 1e9; }
+  S.logPos = j.pos;
+  renderJobOut(j);
+  if (j.status === "queued" || j.status === "running") { setTimeout(poll, 500); return; }
+  refreshJobs();
+  if (j.status === "done") {
+    toast("Готово: " + j.title);
+    if (S.after === "prop-size" && $("optApply").checked && S.path) { const r = await api("open", {path: S.path}); loadAircraft(r.data, r.path); }
+    if (S.after === "pyro-init" && j.dir) openPath(j.dir, "pyro");
+    else if (j.outputs.length && (S.openWhenDone === j.id || ["analyze", "flow", "wind", "pyro"].includes(S.after))) showFile(j.outputs[0], j.dir);
+  } else toast("Ошибка: " + j.title + " (подробности в журнале)", true);
+}
+function renderJobOut(j){
+  $("jobOut").innerHTML = (j.outputs || []).map((o, i) => `<button class="btn sm${i ? "" : " pri"}" data-i="${i}">${esc(o.name)}</button>`).join("")
+    + (j.dir ? `<button class="btn sm" data-dir="1">Папка</button>` : "");
+  $("jobOut").querySelectorAll("button").forEach(b => b.onclick = () => b.dataset.dir ? api("reveal", {path: j.dir}) : showFile(j.outputs[+b.dataset.i], j.dir));
+}
+async function refreshJobs(){
+  const js = await api("jobs").catch(() => []);
+  if (!js.length) return;
+  $("jobs").innerHTML = js.map(j => `<div class="job" data-id="${j.id}"><span class="dot ${j.status}"></span><div style="flex:1"><div>${esc(j.title)}</div><small class="muted">${esc(j.started.replace("T", " "))}${j.code ? " · код " + j.code : ""}</small></div></div>`).join("");
+  $("jobs").querySelectorAll(".job").forEach(d => d.onclick = async () => { S.job = d.dataset.id; S.logPos = 0; S.after = null; $("log").textContent = ""; poll(); });
+}
+
+// ---------------------------------------------------------------- результаты
+function showFile(o, dir){
+  if (!o.url) { api("external", {path: o.path}); return; }
+  S.frame = {path: o.path, dir: dir || o.path.replace(/[\\/][^\\/]*$/, ""), name: o.name};
+  go("results");
+  $("frame").src = o.url; $("frame").style.display = "block"; $("resempty").style.display = "none";
+  $("resname").textContent = o.path || o.name;
+}
+async function loadResults(){
+  const rs = await api("results").catch(() => []);
+  $("reslist").innerHTML = `<h3 style="margin:0 0 10px">Результаты</h3>` + (rs.length ? rs.map((r, k) =>
+    `<div class="r"><b>${esc(r.aircraft)}</b><small>${esc(r.run.replace(/-\d{8}-\d{6}$/, ""))} · ${esc(r.time)}</small><br>${r.files.map((f, i) =>
+      `<a data-k="${k}" data-i="${i}">${esc(f.name.replace(".html", ""))}</a>`).join("")}</div>`).join("") : "<p class='muted'>Расчётов пока нет.</p>");
+  $("reslist").querySelectorAll("a").forEach(a => a.onclick = () => { const r = rs[+a.dataset.k], f = r.files[+a.dataset.i];
+    $("reslist").querySelectorAll("a").forEach(x => x.classList.remove("on")); a.classList.add("on");
+    showFile({url: f.url, name: f.name, path: r.dir + sep() + f.name}, r.dir); });
+}
+function frameExternal(){ if (S.frame) api("external", {path: S.frame.path}); }
+function frameFolder(){ if (S.frame) api("reveal", {path: S.frame.dir}); }
+
+// ---------------------------------------------------------------- профили
+async function afSearch(){
+  const qs = new URLSearchParams({q: $("afq").value, t_min: $("aft1").value, t_max: $("aft2").value, c_min: $("afc1").value,
+                                  c_max: $("afc2").value, re: $("afre").value, sort: $("afsort").value, limit: 400});
+  const rows = await safe(() => api("airfoils?" + qs)); if (!rows) return;
+  S.afRows = rows;
+  const f = (v, d) => v == null ? "" : Number(v).toFixed(d);
+  $("aftable").innerHTML = `<table><thead><tr><th></th><th>Профиль</th><th>t, %</th><th>f, %</th><th>Cl/Cd max</th><th>α, °</th><th>Cl max</th><th>Cd min</th></tr></thead><tbody>` +
+    rows.map((r, i) => `<tr data-i="${i}"${S.af === r.name ? " class=sel" : ""}><td><input type="checkbox" data-n="${esc(r.name)}"${S.afSel.has(r.name) ? " checked" : ""}></td><td><b>${esc(r.name)}</b><br><small class="muted">${esc((r.title || "").slice(0, 46))}</small></td><td>${f(r.thickness * 100, 1)}</td><td>${f(r.camber * 100, 1)}</td><td>${f(r.ld_max, 1)}</td><td>${f(r.alpha_ld_max_deg, 1)}</td><td>${f(r.cl_max, 2)}</td><td>${f(r.cd_min, 4)}</td></tr>`).join("") + "</tbody></table>"
+    + `<p class="muted" style="padding:6px 10px">Найдено: ${rows.length}${rows.length >= 400 ? " (показаны первые 400, уточните поиск)" : ""}</p>`;
+  $("aftable").querySelectorAll("tbody tr").forEach(tr => tr.onclick = e => { if (e.target.tagName !== "INPUT") afPick(rows[+tr.dataset.i].name); });
+  $("aftable").querySelectorAll("input[type=checkbox]").forEach(c => c.onchange = () => { c.checked ? S.afSel.add(c.dataset.n) : S.afSel.delete(c.dataset.n);
+    if (S.afSel.size > 6) { S.afSel.delete(c.dataset.n); c.checked = false; toast("Не больше 6 профилей", true); } });
+  if (!S.af && rows.length) afPick(rows[0].name);
+}
+$("afq").addEventListener("keydown", e => { if (e.key === "Enter") afSearch(); });
+async function afPick(name){
+  const a = await safe(() => api("airfoil/" + encodeURIComponent(name))); if (!a) return;
+  S.af = a.name;
+  $("aftable").querySelectorAll("tbody tr").forEach(tr => tr.classList.toggle("sel", S.afRows[+tr.dataset.i].name === a.name));
+  $("afname").textContent = a.name;
+  const pts = a.x.map((x, i) => `${x},${-a.y[i]}`).join(" ");
+  $("afsvg").innerHTML = `<line x1="0" y1="0" x2="1" y2="0" stroke="#2a3d50" stroke-width="0.003"/><polygon points="${pts}" fill="#1f5f9a55" stroke="#3fa7ff" stroke-width="0.004"/>`;
+  const p = a.properties, row = (k, v) => v == null ? "" : `<tr><td>${k}</td><td>${v}</td></tr>`;
+  $("afprops").innerHTML = row("Описание", esc(a.title)) + row("Толщина", (p.thickness * 100).toFixed(1) + " % при x = " + (p.x_thickness * 100).toFixed(0) + " %")
+    + row("Кривизна", (p.camber * 100).toFixed(1) + " % при x = " + (p.x_camber * 100).toFixed(0) + " %") + row("Радиус носка", p.le_radius != null ? (p.le_radius * 100).toFixed(2) + " %" : null)
+    + row("Источник", esc(p.source));
+}
+function afPolars(){ if (S.af) runJob({cmd: "airfoil-info", args: [S.af, "--re", "50000", "100000", "200000", "500000", "1000000"], title: "Поляры " + S.af}, true); }
+function afCompare(){
+  const n = [...S.afSel]; if (n.length < 2) return toast("Отметьте флажками от 2 до 6 профилей", true);
+  runJob({cmd: "airfoil-compare", args: [...n, "--re", $("afre").value], title: "Сравнение профилей"}, true);
+}
+async function afUse(){
+  if (!S.af) return; if (!S.data) return toast("Сначала откройте самолёт", true);
+  const r = await safe(() => api("airfoil-use", {data: S.data, name: S.af, path: S.path})); if (!r) return;
+  S.data = r.data; markDirty(); renderSecs(); renderForm();
+  toast(`Профиль ${S.af} поставлен на крыло (Re ≈ ${Math.round(r.re).toLocaleString("ru")}). Сохраните самолёт.`);
+}
+
+// ---------------------------------------------------------------- пиростарт
+function pyData(){ try { return JSON.parse($("pyText").value); } catch(e){ toast("Ошибка JSON: " + e.message, true); return null; } }
+async function pySave(as){
+  const d = pyData(); if (!d) return false;
+  let p = S.py.path; if (as || !p) { p = await askPath("save", "pyro.json"); if (!p) return false; }
+  const r = await safe(() => api("save", {path: p, data: d, from: S.py.path})); if (!r) return false;
+  if (r.data) $("pyText").value = JSON.stringify(r.data, null, 2);
+  S.py.path = r.path; $("pyFile").innerHTML = "Файл: <code>" + esc(r.path) + "</code>"; toast("Сохранено"); return true;
+}
+async function pyRun(){ if (!await pySave()) return; runJob({cmd: "pyro", path: S.py.path, args: $("pyQuick").checked ? ["--quick"] : [], title: "Пиростарт"}); }
+async function pyMotor(){ if (!await pySave()) return; runJob({cmd: "pyro-motor", path: S.py.path, args: ["--temp", "-50", "15", "50"], title: "Ускоритель"}); }
+
+// ---------------------------------------------------------------- проекты
+async function loadProjects(){
+  const ps = await api("projects").catch(e => { toast(e.message, true); return []; });
+  $("projRows").innerHTML = ps.length ? ps.map(p => `<tr data-id="${p.id}"${S.proj === p.id ? " class=sel" : ""} style="cursor:pointer"><td><b>${esc(p.name)}</b></td><td>${esc(p.client)}</td><td><span class="tag">${esc(p.status)}</span></td><td>${p.runs}</td><td>${esc((p.updated || "").replace("T", " ").slice(0, 16))}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted">Проектов пока нет.</td></tr>`;
+  $("projRows").querySelectorAll("tr[data-id]").forEach(tr => tr.onclick = () => projOpen(tr.dataset.id));
+  if (S.proj) projOpen(S.proj);
+}
+async function projOpen(id){
+  const m = await safe(() => api("project/" + id)); if (!m) return;
+  S.proj = id;
+  $("projRows").querySelectorAll("tr[data-id]").forEach(tr => tr.classList.toggle("sel", tr.dataset.id === id));
+  $("projCard").innerHTML = `<h3>${esc(m.name)}</h3><p class="muted">Заказчик: ${esc(m.client || "—")} · создан ${esc((m.created || "").replace("T", " ").slice(0, 16))}</p>
+    <div class="bar" style="margin-top:10px"><select id="pjSt">${[...new Set([...S.info.statuses, m.status])].map(s => `<option${s === m.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <button class="btn pri" id="pjRun">Полный расчёт</button><button class="btn" id="pjEdit">Открыть самолёт</button></div>
+    <h2>Расчёты</h2>${m.runs.length ? `<table>${m.runs.slice().reverse().map(r => `<tr><td>${esc(r.id)}</td><td>${r.files.map((f, i) => `<a href="#" data-r="${esc(r.id)}" data-i="${i}" style="color:#8fc9ff;margin-right:8px">${esc(f.name)}</a>`).join("")}</td></tr>`).join("")}</table>` : "<p class='muted'>Расчётов нет.</p>"}
+    <h2>История</h2><div style="max-height:180px;overflow:auto">${m.log.slice().reverse().map(l => `<div class="muted" style="font-size:12.5px">${esc(l.time.replace("T", " ").slice(0, 16))} — ${esc(l.event)}</div>`).join("")}</div>`;
+  $("pjSt").onchange = async () => { await safe(() => api("project/" + id + "/status", {status: $("pjSt").value})); loadProjects(); };
+  $("pjRun").onclick = async () => { const j = await safe(() => api("project/" + id + "/run", {})); if (j) { S.job = j.id; S.logPos = 0; S.after = "project"; $("log").textContent = ""; go("calc"); poll(); } };
+  $("pjEdit").onclick = () => openPath(m.aircraft_path);
+  $("projCard").querySelectorAll("a[data-r]").forEach(a => a.onclick = e => { e.preventDefault(); const r = m.runs.find(x => x.id === a.dataset.r); const f = r.files[+a.dataset.i]; showFile({url: f.url, name: f.name, path: f.path}, null); });
+}
+async function projNew(){
+  if (!S.data) return toast("Сначала откройте самолёт — он станет основой проекта", true);
+  const v = await modal("Новый проект", [{label: "Название проекта", value: S.data.name || ""}, {label: "Заказчик", value: (S.data.meta || {}).client || ""}], "Создать");
+  if (!v || !v[0]) return;
+  const m = await safe(() => api("projects", {name: v[0], client: v[1], aircraft: S.data, path: S.path})); if (!m) return;
+  S.proj = m.id; toast("Проект создан"); loadProjects();
+}
+
+window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if ($("p-pyro").classList.contains("on")) pySave(); else save(); } });
+init().catch(e => toast("Не удалось запустить: " + e.message, true));
+</script>
+</body>
+</html>

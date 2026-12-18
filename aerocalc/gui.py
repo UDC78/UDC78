@@ -8,7 +8,6 @@ from __future__ import annotations
 import io
 import os
 import queue
-import shutil
 import subprocess
 import sys
 import threading
@@ -21,7 +20,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
-from .paths import examples_dir, user_dir
+from .paths import examples_dir, prepare_examples, user_dir
 
 RE_LIST = ["50000", "100000", "200000", "500000", "1000000"]
 SORTS = {"Cl/Cd max": "ld", "Cl max": "clmax", "Cd min": "cdmin", "Имя": "name", "Толщина": "thickness"}
@@ -55,19 +54,6 @@ class _QueueWriter(io.TextIOBase):
 
     def flush(self):
         pass
-
-
-def prepare_examples(dest: Path | None = None) -> Path:
-    """Скопировать примеры в рабочую папку пользователя (не перезаписывая изменённые им файлы)."""
-    dest = Path(dest or user_dir()) / "examples"
-    src = examples_dir()
-    for f in src.rglob("*"):
-        if f.is_file():
-            t = dest / f.relative_to(src)
-            if not t.exists():
-                t.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(f, t)
-    return dest
 
 
 class App:

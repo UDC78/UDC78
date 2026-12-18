@@ -50,7 +50,7 @@ def _embed_models(ac):
 
 
 def create_project(name: str, client: str = "", template: str | Path | None = None,
-                   aircraft: dict | None = None, root=None) -> dict:
+                   aircraft: dict | None = None, root=None, base_dir=None) -> dict:
     ws = workspace(root)
     pid = _slug(name)
     base, k = pid, 2
@@ -60,7 +60,9 @@ def create_project(name: str, client: str = "", template: str | Path | None = No
     d = ws / pid
     d.mkdir()
     if aircraft is not None:
-        ac = Aircraft.from_dict(aircraft)
+        ac = Aircraft.from_dict(aircraft, base_dir)
+        if base_dir is not None:
+            _embed_models(ac)
     elif template:
         ac = Aircraft.load(template)
         _embed_models(ac)

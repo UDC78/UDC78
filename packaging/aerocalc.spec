@@ -4,13 +4,24 @@ import os
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 datas = [(os.path.join(ROOT, "examples"), "examples")]
 datas += [(os.path.join(ROOT, "aerocalc", "data", "airfoils.json.gz"), os.path.join("aerocalc", "data")),
-          (os.path.join(ROOT, "aerocalc", "data", "neuralfoil"), os.path.join("aerocalc", "data", "neuralfoil"))]
-hidden = ["aerocalc.pyro", "aerocalc.gui", "matplotlib.backends.backend_agg"]
+          (os.path.join(ROOT, "aerocalc", "data", "neuralfoil"), os.path.join("aerocalc", "data", "neuralfoil")),
+          (os.path.join(ROOT, "aerocalc", "data", "app.html"), os.path.join("aerocalc", "data")),
+          (os.path.join(ROOT, "aerocalc", "data", "form_schema.json"), os.path.join("aerocalc", "data"))]
+hidden = ["aerocalc.pyro", "aerocalc.gui", "aerocalc.desktop", "aerocalc.app_server", "matplotlib.backends.backend_agg"]
+binaries = []
+try:                                            # окно WebView2 (pywebview); без него — интерфейс в браузере
+    from PyInstaller.utils.hooks import collect_all
+    _d, _b, _h = collect_all("webview")
+    datas += _d
+    binaries += _b
+    hidden += _h
+except Exception:
+    pass
 excludes = ["PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "pytest", "scipy", "pandas"]
 
 
 def analysis(script):
-    return Analysis([os.path.join(ROOT, "packaging", script)], pathex=[ROOT], datas=datas,
+    return Analysis([os.path.join(ROOT, "packaging", script)], pathex=[ROOT], datas=datas, binaries=binaries,
                     hiddenimports=hidden, excludes=excludes, noarchive=False)
 
 

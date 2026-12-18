@@ -1,0 +1,2077 @@
+{
+ "sections": [
+  {
+   "key": "",
+   "title": "Общие",
+   "fields": [
+    {
+     "key": "name",
+     "type": "str",
+     "default": "Aircraft",
+     "label": "Название самолёта",
+     "unit": ""
+    },
+    {
+     "key": "description",
+     "type": "str",
+     "default": "",
+     "label": "Описание",
+     "unit": ""
+    }
+   ]
+  },
+  {
+   "key": "wing",
+   "title": "Крыло",
+   "doc": "",
+   "fields": [
+    {
+     "key": "wing.area",
+     "type": "float",
+     "default": 16.2,
+     "label": "Площадь",
+     "unit": "м²",
+     "hint": "м²"
+    },
+    {
+     "key": "wing.span",
+     "type": "float",
+     "default": 11.0,
+     "label": "Размах",
+     "unit": "м",
+     "hint": "м"
+    },
+    {
+     "key": "wing.taper",
+     "type": "float",
+     "default": 0.6,
+     "label": "Сужение (концевая / корневая хорда)",
+     "unit": ""
+    },
+    {
+     "key": "wing.sweep_c4_deg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Стреловидность по 1/4 хорд",
+     "unit": "°"
+    },
+    {
+     "key": "wing.dihedral_deg",
+     "type": "float",
+     "default": 3.0,
+     "label": "Поперечное V",
+     "unit": "°"
+    },
+    {
+     "key": "wing.twist_tip_deg",
+     "type": "float",
+     "default": -2.0,
+     "label": "Крутка на конце",
+     "unit": "°",
+     "hint": "отрицательная = аэродинамическая крутка (washout)"
+    },
+    {
+     "key": "wing.incidence_deg",
+     "type": "float",
+     "default": 1.5,
+     "label": "Угол установки",
+     "unit": "°",
+     "hint": "угол установки корневой хорды к оси фюзеляжа"
+    },
+    {
+     "key": "wing.thickness_ratio",
+     "type": "float",
+     "default": 0.12,
+     "label": "Относительная толщина профиля",
+     "unit": ""
+    },
+    {
+     "key": "wing.airfoil",
+     "type": "str",
+     "default": "2412",
+     "label": "Профиль",
+     "unit": "",
+     "hint": "профиль: NACA 4/5 (\"2412\", \"23012\"), имя из базы (\"clarky\"), файл .dat"
+    },
+    {
+     "key": "wing.airfoil_clmax",
+     "type": "float",
+     "default": 1.6,
+     "label": "Clmax профиля",
+     "unit": ""
+    },
+    {
+     "key": "wing.korn_factor",
+     "type": "float",
+     "default": 0.87,
+     "label": "Коэффициент Корна",
+     "unit": "",
+     "hint": "0.87 обычный, 0.95 суперкритический профиль"
+    },
+    {
+     "key": "wing.x_le_root",
+     "type": "float",
+     "default": 2.3,
+     "label": "Передняя кромка корня от носа",
+     "unit": "м",
+     "hint": "м от носа фюзеляжа до передней кромки корня"
+    },
+    {
+     "key": "wing.exposed_fraction",
+     "type": "float",
+     "default": 0.88,
+     "label": "Доля площади вне фюзеляжа",
+     "unit": "",
+     "hint": "доля площади крыла вне фюзеляжа"
+    }
+   ]
+  },
+  {
+   "key": "wing.takeoff",
+   "title": "Крыло: механизация, взлёт",
+   "fields": [
+    {
+     "key": "wing.takeoff.dCLmax",
+     "type": "float",
+     "default": 0.0,
+     "label": "Прирост CLmax",
+     "unit": ""
+    },
+    {
+     "key": "wing.takeoff.dCD0",
+     "type": "float",
+     "default": 0.0,
+     "label": "Прирост CD0",
+     "unit": ""
+    },
+    {
+     "key": "wing.takeoff.dalpha0_deg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Сдвиг угла нулевой подъёмной силы",
+     "unit": "°"
+    }
+   ],
+   "parent": "wing"
+  },
+  {
+   "key": "wing.landing",
+   "title": "Крыло: механизация, посадка",
+   "fields": [
+    {
+     "key": "wing.landing.dCLmax",
+     "type": "float",
+     "default": 0.0,
+     "label": "Прирост CLmax",
+     "unit": ""
+    },
+    {
+     "key": "wing.landing.dCD0",
+     "type": "float",
+     "default": 0.0,
+     "label": "Прирост CD0",
+     "unit": ""
+    },
+    {
+     "key": "wing.landing.dalpha0_deg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Сдвиг угла нулевой подъёмной силы",
+     "unit": "°"
+    }
+   ],
+   "parent": "wing"
+  },
+  {
+   "key": "htail",
+   "title": "Горизонтальное оперение",
+   "doc": "",
+   "fields": [
+    {
+     "key": "htail.area",
+     "type": "float",
+     "default": 3.0,
+     "label": "Площадь",
+     "unit": "м²"
+    },
+    {
+     "key": "htail.arm",
+     "type": "float",
+     "default": 4.5,
+     "label": "Плечо (от АЦ крыла)",
+     "unit": "м",
+     "hint": "м, от АЦ крыла до АЦ оперения"
+    },
+    {
+     "key": "htail.aspect_ratio",
+     "type": "float",
+     "default": 4.0,
+     "label": "Удлинение",
+     "unit": ""
+    },
+    {
+     "key": "htail.sweep_c4_deg",
+     "type": "float",
+     "default": 5.0,
+     "label": "Стреловидность по 1/4 хорд",
+     "unit": "°"
+    },
+    {
+     "key": "htail.thickness_ratio",
+     "type": "float",
+     "default": 0.1,
+     "label": "Относительная толщина",
+     "unit": ""
+    },
+    {
+     "key": "htail.efficiency",
+     "type": "float",
+     "default": 0.9,
+     "label": "Торможение потока q_t/q",
+     "unit": "",
+     "hint": "скоростное торможение q_t/q"
+    }
+   ]
+  },
+  {
+   "key": "vtail",
+   "title": "Вертикальное оперение",
+   "doc": "",
+   "fields": [
+    {
+     "key": "vtail.area",
+     "type": "float",
+     "default": 3.0,
+     "label": "Площадь",
+     "unit": "м²"
+    },
+    {
+     "key": "vtail.arm",
+     "type": "float",
+     "default": 4.5,
+     "label": "Плечо (от АЦ крыла)",
+     "unit": "м",
+     "hint": "м, от АЦ крыла до АЦ оперения"
+    },
+    {
+     "key": "vtail.aspect_ratio",
+     "type": "float",
+     "default": 4.0,
+     "label": "Удлинение",
+     "unit": ""
+    },
+    {
+     "key": "vtail.sweep_c4_deg",
+     "type": "float",
+     "default": 5.0,
+     "label": "Стреловидность по 1/4 хорд",
+     "unit": "°"
+    },
+    {
+     "key": "vtail.thickness_ratio",
+     "type": "float",
+     "default": 0.1,
+     "label": "Относительная толщина",
+     "unit": ""
+    },
+    {
+     "key": "vtail.efficiency",
+     "type": "float",
+     "default": 0.9,
+     "label": "Торможение потока q_t/q",
+     "unit": "",
+     "hint": "скоростное торможение q_t/q"
+    }
+   ]
+  },
+  {
+   "key": "fuselage",
+   "title": "Фюзеляж",
+   "doc": "",
+   "fields": [
+    {
+     "key": "fuselage.length",
+     "type": "float",
+     "default": 8.0,
+     "label": "Длина",
+     "unit": "м"
+    },
+    {
+     "key": "fuselage.diameter",
+     "type": "float",
+     "default": 1.2,
+     "label": "Диаметр (эквивалентный)",
+     "unit": "м"
+    },
+    {
+     "key": "fuselage.tail_type",
+     "type": "str",
+     "default": "conventional",
+     "label": "Схема оперения",
+     "unit": "",
+     "options": [
+      [
+       "conventional",
+       "нормальная"
+      ],
+      [
+       "T",
+       "Т-образная"
+      ],
+      [
+       "twin_boom",
+       "двухбалочная"
+      ]
+     ],
+     "hint": "conventional | T | twin_boom (две хвостовые балки)"
+    },
+    {
+     "key": "fuselage.max_area",
+     "type": "float",
+     "default": 0.0,
+     "label": "Площадь миделя (0 — оценка)",
+     "unit": "м²",
+     "hint": "м², макс. площадь поперечного сечения (0 — оценка)"
+    },
+    {
+     "key": "fuselage.wave_drag_efficiency",
+     "type": "float",
+     "default": 2.0,
+     "label": "E_WD (волновое сопротивление)",
+     "unit": "",
+     "hint": "E_WD: 1 — тело Сирса–Хаака, ~1.8–2.2 истребители"
+    }
+   ]
+  },
+  {
+   "key": "nacelles",
+   "title": "Гондолы",
+   "doc": "",
+   "fields": [
+    {
+     "key": "nacelles.count",
+     "type": "int",
+     "default": 0,
+     "label": "Количество",
+     "unit": "шт"
+    },
+    {
+     "key": "nacelles.length",
+     "type": "float",
+     "default": 0.0,
+     "label": "Длина",
+     "unit": "м"
+    },
+    {
+     "key": "nacelles.diameter",
+     "type": "float",
+     "default": 0.0,
+     "label": "Диаметр",
+     "unit": "м"
+    }
+   ]
+  },
+  {
+   "key": "propulsion",
+   "title": "Силовая установка",
+   "doc": "",
+   "fields": [
+    {
+     "key": "propulsion.type",
+     "type": "str",
+     "default": "propeller",
+     "label": "Тип",
+     "unit": "",
+     "options": [
+      [
+       "propeller",
+       "винтовой (ДВС / ТВД)"
+      ],
+      [
+       "turbofan",
+       "ТРДД"
+      ],
+      [
+       "afterburning",
+       "ТРДДФ (с форсажем)"
+      ]
+     ],
+     "hint": "turbofan | afterburning | propeller"
+    },
+    {
+     "key": "propulsion.engines",
+     "type": "int",
+     "default": 1,
+     "label": "Число двигателей",
+     "unit": "шт"
+    },
+    {
+     "key": "propulsion.thrust_static_N",
+     "type": "float",
+     "default": 0.0,
+     "label": "Стартовая тяга (на двигатель)",
+     "unit": "Н",
+     "hint": "на двигатель (ТРДД)"
+    },
+    {
+     "key": "propulsion.tsfc_per_hour",
+     "type": "float",
+     "default": 0.65,
+     "label": "Удельный расход в крейсере",
+     "unit": "1/ч",
+     "hint": "1/ч, крейсерский удельный расход (ТРДД)"
+    },
+    {
+     "key": "propulsion.lapse_exponent",
+     "type": "float",
+     "default": 0.75,
+     "label": "Показатель падения тяги по σ",
+     "unit": "",
+     "hint": "T ~ sigma^n"
+    },
+    {
+     "key": "propulsion.mach_lapse",
+     "type": "float",
+     "default": 0.25,
+     "label": "Падение тяги по M",
+     "unit": "",
+     "hint": "T ~ (1 - k·M)"
+    },
+    {
+     "key": "propulsion.power_kW",
+     "type": "float",
+     "default": 120.0,
+     "label": "Мощность (на двигатель)",
+     "unit": "кВт",
+     "hint": "на двигатель (винтовой)"
+    },
+    {
+     "key": "propulsion.prop_efficiency",
+     "type": "float",
+     "default": 0.87,
+     "label": "КПД винта (без профильных потерь)",
+     "unit": "",
+     "hint": "КПД винта в полёте без профильных и волновых потерь"
+    },
+    {
+     "key": "propulsion.prop_diameter",
+     "type": "float",
+     "default": 1.9,
+     "label": "Диаметр винта",
+     "unit": "м"
+    },
+    {
+     "key": "propulsion.prop_chord_ratio",
+     "type": "float",
+     "default": 0.08,
+     "label": "Хорда лопасти / диаметр",
+     "unit": "",
+     "hint": "средняя хорда лопасти / диаметр"
+    },
+    {
+     "key": "propulsion.prop_cd0",
+     "type": "float",
+     "default": 0.01,
+     "label": "Cd0 сечений лопасти",
+     "unit": "",
+     "hint": "профильное сопротивление сечений лопасти"
+    },
+    {
+     "key": "propulsion.prop_d_min",
+     "type": "float",
+     "default": 0.0,
+     "label": "Подбор винта: мин. диаметр (0 — 0.6·D)",
+     "unit": "м",
+     "hint": "диапазон подбора диаметра винта, м (0 — 0.6·D)"
+    },
+    {
+     "key": "propulsion.prop_d_max",
+     "type": "float",
+     "default": 0.0,
+     "label": "Подбор винта: макс. диаметр (0 — 1.4·D)",
+     "unit": "м",
+     "hint": "(0 — 1.4·D)"
+    },
+    {
+     "key": "propulsion.prop_sizing_goal",
+     "type": "str",
+     "default": "climb",
+     "label": "Цель подбора винта",
+     "unit": "",
+     "options": [
+      [
+       "climb",
+       "скороподъёмность"
+      ],
+      [
+       "takeoff",
+       "взлёт"
+      ],
+      [
+       "cruise",
+       "расход в крейсере"
+      ],
+      [
+       "static",
+       "тяга на месте"
+      ]
+     ],
+     "hint": "цель подбора: climb | takeoff | cruise | static"
+    },
+    {
+     "key": "propulsion.placement",
+     "type": "str",
+     "default": "tractor",
+     "label": "Расположение винта",
+     "unit": "",
+     "options": [
+      [
+       "tractor",
+       "тянущий (спереди)"
+      ],
+      [
+       "pusher",
+       "толкающий (сзади)"
+      ]
+     ],
+     "hint": "винт: tractor — тянущий | pusher — толкающий (задний)"
+    },
+    {
+     "key": "propulsion.prop_rpm",
+     "type": "float",
+     "default": 2500.0,
+     "label": "Обороты винта",
+     "unit": "об/мин"
+    },
+    {
+     "key": "propulsion.engine_kind",
+     "type": "str",
+     "default": "piston",
+     "label": "Двигатель",
+     "unit": "",
+     "options": [
+      [
+       "piston",
+       "поршневой (ДВС)"
+      ],
+      [
+       "turboprop",
+       "турбовинтовой (ТВД)"
+      ]
+     ],
+     "hint": "для propeller: piston — ДВС | turboprop — ТВД"
+    },
+    {
+     "key": "propulsion.supercharged",
+     "type": "bool",
+     "default": false,
+     "label": "Наддув",
+     "unit": "",
+     "hint": "ДВС с наддувом: взлётная мощность до critical_altitude_m"
+    },
+    {
+     "key": "propulsion.critical_altitude_m",
+     "type": "float",
+     "default": 3000.0,
+     "label": "Высотность (с наддувом)",
+     "unit": "м"
+    },
+    {
+     "key": "propulsion.prop_blades",
+     "type": "int",
+     "default": 2,
+     "label": "Число лопастей",
+     "unit": "шт"
+    },
+    {
+     "key": "propulsion.figure_of_merit",
+     "type": "float",
+     "default": 0.72,
+     "label": "Качество винта на месте",
+     "unit": "",
+     "hint": "качество винта на месте без профильных и волновых потерь"
+    },
+    {
+     "key": "propulsion.prop_rotation",
+     "type": "str",
+     "default": "right",
+     "label": "Вращение (вид сзади)",
+     "unit": "",
+     "options": [
+      [
+       "right",
+       "по часовой"
+      ],
+      [
+       "left",
+       "против часовой"
+      ]
+     ],
+     "hint": "right — по часовой стрелке, вид сзади"
+    },
+    {
+     "key": "propulsion.prop_x_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Плоскость винта от носа (0 — авто)",
+     "unit": "м",
+     "hint": "плоскость винта от носа фюзеляжа (0 — нос / хвост по placement)"
+    },
+    {
+     "key": "propulsion.thrust_line_z_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Линия тяги выше ЦМ",
+     "unit": "м",
+     "hint": "линия тяги выше ЦМ (+) / ниже (−), м"
+    },
+    {
+     "key": "propulsion.bsfc_kg_per_kWh",
+     "type": "float",
+     "default": 0.28,
+     "label": "Удельный расход топлива",
+     "unit": "кг/(кВт·ч)"
+    },
+    {
+     "key": "propulsion.reverse_thrust_fraction",
+     "type": "float",
+     "default": 0.0,
+     "label": "Реверс (доля тяги)",
+     "unit": ""
+    },
+    {
+     "key": "propulsion.throttle_ratio",
+     "type": "float",
+     "default": 1.07,
+     "label": "ТРДДФ: θ0 перелома",
+     "unit": "",
+     "hint": "ТРДДФ: отношение θ0 перелома характеристики (Mattingly)"
+    },
+    {
+     "key": "propulsion.dry_fraction",
+     "type": "float",
+     "default": 0.6,
+     "label": "ТРДДФ: максимал / полный форсаж",
+     "unit": "",
+     "hint": "ТРДДФ: тяга «максимал» / «полный форсаж» у земли"
+    },
+    {
+     "key": "propulsion.tsfc_scale",
+     "type": "float",
+     "default": 1.0,
+     "label": "ТРДДФ: поправка расхода",
+     "unit": "",
+     "hint": "ТРДДФ: поправка к удельным расходам Mattingly"
+    }
+   ]
+  },
+  {
+   "key": "mass",
+   "title": "Массы и центровки",
+   "doc": "",
+   "fields": [
+    {
+     "key": "mass.mtow",
+     "type": "float",
+     "default": 1100.0,
+     "label": "Максимальная взлётная масса",
+     "unit": "кг"
+    },
+    {
+     "key": "mass.mlw",
+     "type": "float",
+     "default": 1100.0,
+     "label": "Максимальная посадочная масса",
+     "unit": "кг"
+    },
+    {
+     "key": "mass.oew",
+     "type": "float",
+     "default": 750.0,
+     "label": "Масса пустого снаряжённого",
+     "unit": "кг"
+    },
+    {
+     "key": "mass.max_fuel",
+     "type": "float",
+     "default": 150.0,
+     "label": "Максимальная масса топлива",
+     "unit": "кг"
+    },
+    {
+     "key": "mass.max_payload",
+     "type": "float",
+     "default": 300.0,
+     "label": "Максимальная полезная нагрузка",
+     "unit": "кг"
+    },
+    {
+     "key": "mass.seats",
+     "type": "int",
+     "default": 4,
+     "label": "Мест",
+     "unit": "шт"
+    },
+    {
+     "key": "mass.cg_fwd",
+     "type": "float",
+     "default": 0.15,
+     "label": "Передняя центровка",
+     "unit": "доли САХ",
+     "hint": "доли САХ"
+    },
+    {
+     "key": "mass.cg_aft",
+     "type": "float",
+     "default": 0.32,
+     "label": "Задняя центровка",
+     "unit": "доли САХ"
+    }
+   ]
+  },
+  {
+   "key": "operations",
+   "title": "Эксплуатация и нормы",
+   "doc": "",
+   "fields": [
+    {
+     "key": "operations.certification",
+     "type": "str",
+     "default": "CS-23",
+     "label": "Нормы",
+     "unit": "",
+     "options": [
+      [
+       "CS-23",
+       "CS-23 / АП-23"
+      ],
+      [
+       "CS-25",
+       "CS-25 / АП-25"
+      ],
+      [
+       "MIL",
+       "MIL (военные)"
+      ]
+     ],
+     "hint": "CS-23 | CS-25 | MIL"
+    },
+    {
+     "key": "operations.aircraft_class",
+     "type": "str",
+     "default": "I",
+     "label": "Класс по MIL-F-8785C",
+     "unit": "",
+     "options": [
+      [
+       "I",
+       "I — лёгкий"
+      ],
+      [
+       "II",
+       "II — средний"
+      ],
+      [
+       "III",
+       "III — тяжёлый"
+      ],
+      [
+       "IV",
+       "IV — манёвренный"
+      ]
+     ],
+     "hint": "MIL-F-8785C: I лёгкий, II средний, III тяжёлый, IV манёвренный"
+    },
+    {
+     "key": "operations.n_limit_pos",
+     "type": "float",
+     "default": 0.0,
+     "label": "Эксплуатационная перегрузка + (0 — по нормам)",
+     "unit": "",
+     "hint": "0 — по нормам; для MIL обязательно (напр. 9)"
+    },
+    {
+     "key": "operations.n_limit_neg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Эксплуатационная перегрузка −",
+     "unit": ""
+    },
+    {
+     "key": "operations.combat_altitude_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Высота манёвренного боя",
+     "unit": "м",
+     "hint": "высота для анализа манёвренности (0 — 0.5·H крейс.)"
+    },
+    {
+     "key": "operations.cruise_mach",
+     "type": "float",
+     "default": 0.0,
+     "label": "Крейсерское число M (0 — по скорости)",
+     "unit": "",
+     "hint": "если 0 — используется cruise_tas_kt"
+    },
+    {
+     "key": "operations.cruise_tas_kt",
+     "type": "float",
+     "default": 120.0,
+     "label": "Крейсерская скорость (истинная)",
+     "unit": "kt"
+    },
+    {
+     "key": "operations.cruise_altitude_m",
+     "type": "float",
+     "default": 2500.0,
+     "label": "Крейсерская высота",
+     "unit": "м"
+    },
+    {
+     "key": "operations.mmo",
+     "type": "float",
+     "default": 0.0,
+     "label": "MMO (0 — нет)",
+     "unit": "",
+     "hint": "0 — не ограничено"
+    },
+    {
+     "key": "operations.vmo_kt",
+     "type": "float",
+     "default": 160.0,
+     "label": "VMO / VC (приборная)",
+     "unit": "kt",
+     "hint": "EAS (≈ VC)"
+    },
+    {
+     "key": "operations.field_elevation_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Превышение аэродрома",
+     "unit": "м"
+    },
+    {
+     "key": "operations.runway_mu",
+     "type": "float",
+     "default": 0.03,
+     "label": "Коэффициент трения качения",
+     "unit": ""
+    },
+    {
+     "key": "operations.brake_mu",
+     "type": "float",
+     "default": 0.4,
+     "label": "Коэффициент трения при торможении",
+     "unit": ""
+    },
+    {
+     "key": "operations.wing_height_m",
+     "type": "float",
+     "default": 1.0,
+     "label": "Высота крыла над ВПП",
+     "unit": "м"
+    },
+    {
+     "key": "operations.reserve_fuel_fraction",
+     "type": "float",
+     "default": 0.1,
+     "label": "Резерв топлива",
+     "unit": "доля"
+    },
+    {
+     "key": "operations.climb_fuel_fraction",
+     "type": "float",
+     "default": 0.03,
+     "label": "Топливо на набор",
+     "unit": "доля"
+    },
+    {
+     "key": "operations.misc_drag_fraction",
+     "type": "float",
+     "default": 0.1,
+     "label": "Прочее сопротивление",
+     "unit": "доля CD0",
+     "hint": "утечки, щели, антенны, неубираемое шасси"
+    },
+    {
+     "key": "operations.stall_warning_margin",
+     "type": "float",
+     "default": 1.07,
+     "label": "Запас до сигнализации сваливания",
+     "unit": "VSW/VS"
+    }
+   ]
+  },
+  {
+   "key": "structure",
+   "title": "Конструкция крыла (МКЭ)",
+   "doc": "",
+   "fields": [
+    {
+     "key": "structure.front_spar",
+     "type": "float",
+     "default": 0.15,
+     "label": "Передний лонжерон",
+     "unit": "доли хорды"
+    },
+    {
+     "key": "structure.rear_spar",
+     "type": "float",
+     "default": 0.65,
+     "label": "Задний лонжерон",
+     "unit": "доли хорды"
+    },
+    {
+     "key": "structure.box_height_factor",
+     "type": "float",
+     "default": 0.9,
+     "label": "Высота кессона / толщина профиля",
+     "unit": "",
+     "hint": "высота кессона / max толщина профиля"
+    },
+    {
+     "key": "structure.skin_t_root",
+     "type": "float",
+     "default": 0.0016,
+     "label": "Обшивка у корня",
+     "unit": "м"
+    },
+    {
+     "key": "structure.skin_t_tip",
+     "type": "float",
+     "default": 0.0008,
+     "label": "Обшивка на конце",
+     "unit": "м"
+    },
+    {
+     "key": "structure.web_t_root",
+     "type": "float",
+     "default": 0.003,
+     "label": "Стенка лонжерона у корня",
+     "unit": "м"
+    },
+    {
+     "key": "structure.web_t_tip",
+     "type": "float",
+     "default": 0.0012,
+     "label": "Стенка лонжерона на конце",
+     "unit": "м"
+    },
+    {
+     "key": "structure.spar_cap_area_root",
+     "type": "float",
+     "default": 0.0,
+     "label": "Площадь пояса лонжерона у корня",
+     "unit": "м²",
+     "hint": "м², площадь одного пояса лонжерона у корня (4 пояса)"
+    },
+    {
+     "key": "structure.spar_cap_area_tip",
+     "type": "float",
+     "default": 0.0,
+     "label": "Площадь пояса на конце",
+     "unit": "м²"
+    },
+    {
+     "key": "structure.stringer_factor",
+     "type": "float",
+     "default": 1.4,
+     "label": "Коэффициент стрингеров",
+     "unit": "",
+     "hint": "«размазанные» стрингеры: t_eff = k·t_skin"
+    },
+    {
+     "key": "structure.stringer_pitch",
+     "type": "float",
+     "default": 0.12,
+     "label": "Шаг стрингеров",
+     "unit": "м"
+    },
+    {
+     "key": "structure.elastic_axis",
+     "type": "float",
+     "default": 0.4,
+     "label": "Упругая ось",
+     "unit": "доли хорды",
+     "hint": "доля хорды"
+    },
+    {
+     "key": "structure.wing_mass",
+     "type": "float",
+     "default": 110.0,
+     "label": "Масса крыла",
+     "unit": "кг",
+     "hint": "кг, всё крыло"
+    },
+    {
+     "key": "structure.fuel_span_fraction",
+     "type": "float",
+     "default": 0.6,
+     "label": "Топливо по размаху",
+     "unit": "доля"
+    },
+    {
+     "key": "structure.point_masses",
+     "type": "json",
+     "default": [],
+     "label": "Сосредоточенные массы",
+     "unit": "JSON",
+     "hint": "[{\"y\": м, \"mass\": кг}]"
+    },
+    {
+     "key": "structure.cg_offset",
+     "type": "float",
+     "default": 0.05,
+     "label": "ЦМ сечения за упругой осью",
+     "unit": "доли хорды",
+     "hint": "ЦМ сечения позади упругой оси, доля хорды (флаттер)"
+    },
+    {
+     "key": "structure.structural_damping",
+     "type": "float",
+     "default": 0.03,
+     "label": "Конструкционное демпфирование g",
+     "unit": "",
+     "hint": "g конструкции для V-g"
+    },
+    {
+     "key": "structure.safety_factor",
+     "type": "float",
+     "default": 1.5,
+     "label": "Коэффициент безопасности",
+     "unit": ""
+    },
+    {
+     "key": "structure.n_elements",
+     "type": "int",
+     "default": 30,
+     "label": "Число конечных элементов",
+     "unit": "шт"
+    }
+   ]
+  },
+  {
+   "key": "structure.material",
+   "title": "Материал крыла",
+   "fields": [
+    {
+     "key": "structure.material.name",
+     "type": "str",
+     "default": "Al 2024-T3",
+     "label": "Материал",
+     "unit": ""
+    },
+    {
+     "key": "structure.material.E",
+     "type": "float",
+     "default": 72400000000.0,
+     "label": "Модуль упругости E",
+     "unit": "Па"
+    },
+    {
+     "key": "structure.material.G",
+     "type": "float",
+     "default": 27600000000.0,
+     "label": "Модуль сдвига G",
+     "unit": "Па"
+    },
+    {
+     "key": "structure.material.nu",
+     "type": "float",
+     "default": 0.33,
+     "label": "Коэффициент Пуассона",
+     "unit": ""
+    },
+    {
+     "key": "structure.material.rho",
+     "type": "float",
+     "default": 2780.0,
+     "label": "Плотность",
+     "unit": "кг/м³"
+    },
+    {
+     "key": "structure.material.sigma_ult",
+     "type": "float",
+     "default": 483000000.0,
+     "label": "Предел прочности σв",
+     "unit": "Па"
+    },
+    {
+     "key": "structure.material.sigma_yield",
+     "type": "float",
+     "default": 345000000.0,
+     "label": "Предел текучести σ0.2",
+     "unit": "Па"
+    }
+   ],
+   "parent": "structure"
+  },
+  {
+   "key": "inertia",
+   "title": "Моменты инерции",
+   "doc": "Моменты инерции, кг·м² (0 — оценка по безразмерным радиусам инерции Roskam).",
+   "fields": [
+    {
+     "key": "inertia.Ixx",
+     "type": "float",
+     "default": 0.0,
+     "label": "Ixx (0 — оценка)",
+     "unit": "кг·м²"
+    },
+    {
+     "key": "inertia.Iyy",
+     "type": "float",
+     "default": 0.0,
+     "label": "Iyy (0 — оценка)",
+     "unit": "кг·м²"
+    },
+    {
+     "key": "inertia.Izz",
+     "type": "float",
+     "default": 0.0,
+     "label": "Izz (0 — оценка)",
+     "unit": "кг·м²"
+    },
+    {
+     "key": "inertia.Ixz",
+     "type": "float",
+     "default": 0.0,
+     "label": "Ixz",
+     "unit": "кг·м²"
+    }
+   ]
+  },
+  {
+   "key": "controls",
+   "title": "Органы управления",
+   "doc": "",
+   "fields": [
+    {
+     "key": "controls.stabilator",
+     "type": "bool",
+     "default": false,
+     "label": "Цельноповоротный стабилизатор",
+     "unit": "",
+     "hint": "цельноповоротный стабилизатор"
+    },
+    {
+     "key": "controls.elevator_tau",
+     "type": "float",
+     "default": 0.45,
+     "label": "Эффективность руля высоты τ",
+     "unit": "",
+     "hint": "эффективность руля высоты dα/dδ"
+    },
+    {
+     "key": "controls.aileron_eta_in",
+     "type": "float",
+     "default": 0.55,
+     "label": "Начало элерона",
+     "unit": "доли полуразмаха",
+     "hint": "начало элерона, доля полуразмаха"
+    },
+    {
+     "key": "controls.aileron_eta_out",
+     "type": "float",
+     "default": 0.95,
+     "label": "Конец элерона",
+     "unit": "доли полуразмаха"
+    },
+    {
+     "key": "controls.aileron_tau",
+     "type": "float",
+     "default": 0.4,
+     "label": "Эффективность элерона τ",
+     "unit": ""
+    },
+    {
+     "key": "controls.rudder_tau",
+     "type": "float",
+     "default": 0.5,
+     "label": "Эффективность руля направления τ",
+     "unit": ""
+    },
+    {
+     "key": "controls.max_elevator_deg",
+     "type": "float",
+     "default": 25.0,
+     "label": "Макс. отклонение руля высоты",
+     "unit": "°"
+    },
+    {
+     "key": "controls.max_aileron_deg",
+     "type": "float",
+     "default": 20.0,
+     "label": "Макс. отклонение элеронов",
+     "unit": "°"
+    },
+    {
+     "key": "controls.max_rudder_deg",
+     "type": "float",
+     "default": 30.0,
+     "label": "Макс. отклонение руля направления",
+     "unit": "°"
+    }
+   ]
+  },
+  {
+   "key": "requirements",
+   "title": "Требования (constraint-анализ)",
+   "doc": "Требования для constraint-анализа (0 — не учитывать).",
+   "fields": [
+    {
+     "key": "requirements.takeoff_ground_roll_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Разбег не более",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.landing_ground_roll_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Пробег не более",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.cruise_mach",
+     "type": "float",
+     "default": 0.0,
+     "label": "Крейсерское M",
+     "unit": ""
+    },
+    {
+     "key": "requirements.cruise_altitude_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Крейсерская высота",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.turn_n",
+     "type": "float",
+     "default": 0.0,
+     "label": "Перегрузка установившегося виража",
+     "unit": ""
+    },
+    {
+     "key": "requirements.turn_mach",
+     "type": "float",
+     "default": 0.0,
+     "label": "M виража",
+     "unit": ""
+    },
+    {
+     "key": "requirements.turn_altitude_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Высота виража",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.ps_ms",
+     "type": "float",
+     "default": 0.0,
+     "label": "Удельная избыточная мощность Ps",
+     "unit": "м/с"
+    },
+    {
+     "key": "requirements.ps_mach",
+     "type": "float",
+     "default": 0.0,
+     "label": "M для Ps",
+     "unit": ""
+    },
+    {
+     "key": "requirements.ps_altitude_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Высота для Ps",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.ceiling_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Потолок",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.supercruise_mach",
+     "type": "float",
+     "default": 0.0,
+     "label": "Сверхзвуковой крейсер M",
+     "unit": ""
+    },
+    {
+     "key": "requirements.supercruise_altitude_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Высота сверхзвукового крейсера",
+     "unit": "м"
+    },
+    {
+     "key": "requirements.combat_weight_fraction",
+     "type": "float",
+     "default": 0.85,
+     "label": "Доля массы в бою",
+     "unit": ""
+    }
+   ]
+  },
+  {
+   "key": "mission",
+   "title": "Профиль полёта",
+   "doc": "Профиль полёта: список сегментов. Типы: warmup_takeoff, climb, cruise (distance_km | radius),",
+   "fields": [
+    {
+     "key": "mission.name",
+     "type": "str",
+     "default": "Типовой полёт",
+     "label": "Название профиля",
+     "unit": ""
+    },
+    {
+     "key": "mission.segments",
+     "type": "json",
+     "default": [
+      {
+       "type": "warmup_takeoff"
+      },
+      {
+       "type": "climb"
+      },
+      {
+       "type": "cruise",
+       "distance_km": "radius"
+      },
+      {
+       "type": "loiter",
+       "minutes": 20
+      },
+      {
+       "type": "cruise",
+       "distance_km": "radius"
+      },
+      {
+       "type": "descent"
+      },
+      {
+       "type": "landing"
+      },
+      {
+       "type": "reserve",
+       "minutes": 30
+      }
+     ],
+     "label": "Сегменты",
+     "unit": "JSON"
+    },
+    {
+     "key": "mission.payload_kg",
+     "type": "float",
+     "default": -1.0,
+     "label": "Полезная нагрузка (−1 — макс.)",
+     "unit": "кг",
+     "hint": "−1 — максимальная коммерческая нагрузка"
+    }
+   ]
+  },
+  {
+   "key": "fatigue",
+   "title": "Усталость и живучесть",
+   "doc": "",
+   "fields": [
+    {
+     "key": "fatigue.spectrum",
+     "type": "str",
+     "default": "auto",
+     "label": "Спектр нагружения",
+     "unit": "",
+     "options": [
+      [
+       "auto",
+       "авто"
+      ],
+      [
+       "general",
+       "АОН / лёгкий"
+      ],
+      [
+       "transport",
+       "транспортный"
+      ],
+      [
+       "fighter",
+       "истребитель"
+      ]
+     ],
+     "hint": "fighter | transport | general | auto"
+    },
+    {
+     "key": "fatigue.design_life_hours",
+     "type": "float",
+     "default": 8000.0,
+     "label": "Назначенный ресурс",
+     "unit": "ч"
+    },
+    {
+     "key": "fatigue.scatter_factor",
+     "type": "float",
+     "default": 4.0,
+     "label": "Коэффициент надёжности (рассеяния)",
+     "unit": ""
+    },
+    {
+     "key": "fatigue.kt",
+     "type": "float",
+     "default": 3.0,
+     "label": "Коэффициент концентрации Kt",
+     "unit": "",
+     "hint": "коэффициент концентрации напряжений в зоне отверстия"
+    },
+    {
+     "key": "fatigue.sn_sigma_f",
+     "type": "float",
+     "default": 1466000000.0,
+     "label": "σf' (Басквин)",
+     "unit": "Па",
+     "hint": "Басквин: σa = σf'·(2N)^b (гладкий образец)"
+    },
+    {
+     "key": "fatigue.sn_b",
+     "type": "float",
+     "default": -0.143,
+     "label": "Показатель b (Басквин)",
+     "unit": ""
+    },
+    {
+     "key": "fatigue.paris_C",
+     "type": "float",
+     "default": 5e-11,
+     "label": "C (Пэрис)",
+     "unit": "м/цикл",
+     "hint": "м/цикл, ΔK в МПа·√м"
+    },
+    {
+     "key": "fatigue.paris_m",
+     "type": "float",
+     "default": 3.2,
+     "label": "m (Пэрис)",
+     "unit": ""
+    },
+    {
+     "key": "fatigue.K_IC",
+     "type": "float",
+     "default": 29.0,
+     "label": "Вязкость разрушения K_IC",
+     "unit": "МПа·√м",
+     "hint": "МПа·√м"
+    },
+    {
+     "key": "fatigue.initial_flaw_mm",
+     "type": "float",
+     "default": 1.27,
+     "label": "Исходный дефект",
+     "unit": "мм",
+     "hint": "исходный дефект (JSSG-2006 / MIL-A-83444)"
+    },
+    {
+     "key": "fatigue.beta_geometry",
+     "type": "float",
+     "default": 1.12,
+     "label": "Поправка на геометрию β",
+     "unit": ""
+    }
+   ]
+  },
+  {
+   "key": "weights",
+   "title": "Весовой анализ",
+   "doc": "Данные для весового анализа класса II (Raymer).",
+   "fields": [
+    {
+     "key": "weights.method",
+     "type": "str",
+     "default": "auto",
+     "label": "Метод весового анализа",
+     "unit": "",
+     "options": [
+      [
+       "auto",
+       "авто"
+      ],
+      [
+       "general",
+       "АОН"
+      ],
+      [
+       "transport",
+       "транспортный"
+      ],
+      [
+       "fighter",
+       "истребитель"
+      ]
+     ],
+     "hint": "fighter | transport | general | auto"
+    },
+    {
+     "key": "weights.engine_dry_mass_kg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Сухая масса двигателя (0 — оценка)",
+     "unit": "кг",
+     "hint": "на двигатель (0 — оценка по тяге/мощности)"
+    },
+    {
+     "key": "weights.avionics_mass_kg",
+     "type": "float",
+     "default": 50.0,
+     "label": "Оборудование",
+     "unit": "кг",
+     "hint": "неустановленная масса оборудования"
+    },
+    {
+     "key": "weights.crew",
+     "type": "int",
+     "default": 1,
+     "label": "Экипаж",
+     "unit": "чел"
+    },
+    {
+     "key": "weights.gear_length_m",
+     "type": "float",
+     "default": 1.2,
+     "label": "Длина стойки шасси",
+     "unit": "м"
+    },
+    {
+     "key": "weights.fuel_tanks",
+     "type": "int",
+     "default": 3,
+     "label": "Топливных баков",
+     "unit": "шт"
+    },
+    {
+     "key": "weights.variable_sweep",
+     "type": "bool",
+     "default": false,
+     "label": "Крыло изменяемой стреловидности",
+     "unit": ""
+    }
+   ]
+  },
+  {
+   "key": "gear",
+   "title": "Шасси",
+   "doc": "Шасси для проверок касания винтом и хвостом, опрокидывания и углов отрыва.",
+   "fields": [
+    {
+     "key": "gear.type",
+     "type": "str",
+     "default": "tricycle",
+     "label": "Схема шасси",
+     "unit": "",
+     "options": [
+      [
+       "tricycle",
+       "с носовой опорой"
+      ],
+      [
+       "taildragger",
+       "с хвостовой опорой"
+      ],
+      [
+       "none",
+       "нет (старт с ПУ)"
+      ]
+     ],
+     "hint": "tricycle | taildragger | none (старт с ПУ, посадка на парашюте)"
+    },
+    {
+     "key": "gear.main_x_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Основные опоры от носа (0 — авто)",
+     "unit": "м",
+     "hint": "основные опоры от носа (0 — за задней центровкой по углу 16°)"
+    },
+    {
+     "key": "gear.nose_x_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Носовая опора от носа (0 — авто)",
+     "unit": "м",
+     "hint": "носовая опора от носа (0 — 0.1·длины фюзеляжа)"
+    },
+    {
+     "key": "gear.axis_height_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Высота оси фюзеляжа на стоянке (0 — авто)",
+     "unit": "м",
+     "hint": "высота оси фюзеляжа над землёй на стоянке (0 — gear_length + R фюзеляжа)"
+    },
+    {
+     "key": "gear.track_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Колея (0 — авто)",
+     "unit": "м",
+     "hint": "колея (0 — 0.25·размаха, не более 3·диаметра фюзеляжа)"
+    }
+   ]
+  },
+  {
+   "key": "tail_booms",
+   "title": "Хвостовые балки (twin boom)",
+   "doc": "Двухбалочная схема (fuselage.tail_type = \"twin_boom\"): балки от крыла к оперению.",
+   "fields": [
+    {
+     "key": "tail_booms.spacing_m",
+     "type": "float",
+     "default": 2.0,
+     "label": "Расстояние между балками",
+     "unit": "м",
+     "hint": "расстояние между осями балок (= размах ГО между балками)"
+    },
+    {
+     "key": "tail_booms.diameter_m",
+     "type": "float",
+     "default": 0.12,
+     "label": "Диаметр балки",
+     "unit": "м"
+    },
+    {
+     "key": "tail_booms.x_start_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Начало балки (0 — от передней кромки)",
+     "unit": "м",
+     "hint": "0 — от передней кромки крыла в сечении балки"
+    },
+    {
+     "key": "tail_booms.z_offset_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Смещение по высоте",
+     "unit": "м",
+     "hint": "смещение осей балок по высоте от плоскости крыла"
+    },
+    {
+     "key": "tail_booms.htail_between_booms",
+     "type": "bool",
+     "default": true,
+     "label": "ГО между балками",
+     "unit": "",
+     "hint": "ГО между балками (размах ГО = spacing_m)"
+    },
+    {
+     "key": "tail_booms.twin_fins",
+     "type": "bool",
+     "default": true,
+     "label": "Два киля на балках",
+     "unit": "",
+     "hint": "два киля на концах балок (площадь vtail делится пополам)"
+    },
+    {
+     "key": "tail_booms.material_density",
+     "type": "float",
+     "default": 1600.0,
+     "label": "Плотность материала",
+     "unit": "кг/м³",
+     "hint": "кг/м³ (углепластик; Al — 2780)"
+    },
+    {
+     "key": "tail_booms.material_E",
+     "type": "float",
+     "default": 70000000000.0,
+     "label": "Модуль упругости",
+     "unit": "Па",
+     "hint": "Па"
+    },
+    {
+     "key": "tail_booms.sigma_allow",
+     "type": "float",
+     "default": 350000000.0,
+     "label": "Допускаемое напряжение",
+     "unit": "Па",
+     "hint": "Па, допускаемое (разрушающее) напряжение"
+    },
+    {
+     "key": "tail_booms.min_wall_m",
+     "type": "float",
+     "default": 0.001,
+     "label": "Минимальная стенка",
+     "unit": "м"
+    },
+    {
+     "key": "tail_booms.interference",
+     "type": "float",
+     "default": 1.1,
+     "label": "Интерференция Q",
+     "unit": "",
+     "hint": "Q для сопротивления балок"
+    }
+   ]
+  },
+  {
+   "key": "launch",
+   "title": "Пиротехнический старт",
+   "doc": "Пиротехнический (ракетный) старт: с направляющей (rail; длина 0 — безразбежный, ZLL)",
+   "fields": [
+    {
+     "key": "launch.type",
+     "type": "str",
+     "default": "none",
+     "label": "Вид старта",
+     "unit": "",
+     "options": [
+      [
+       "none",
+       "обычный взлёт"
+      ],
+      [
+       "rail",
+       "с направляющей (пиростарт)"
+      ],
+      [
+       "ground",
+       "разбег с ускорителями (RATO)"
+      ]
+     ],
+     "hint": "none | rail | ground"
+    },
+    {
+     "key": "launch.launch_mass_kg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Стартовая масса (0 — MTOW)",
+     "unit": "кг",
+     "hint": "0 — MTOW (без ускорителей)"
+    },
+    {
+     "key": "launch.rail_length_m",
+     "type": "float",
+     "default": 3.0,
+     "label": "Длина направляющей",
+     "unit": "м"
+    },
+    {
+     "key": "launch.rail_angle_deg",
+     "type": "float",
+     "default": 15.0,
+     "label": "Угол направляющей",
+     "unit": "°"
+    },
+    {
+     "key": "launch.rail_friction",
+     "type": "float",
+     "default": 0.05,
+     "label": "Трение на направляющей",
+     "unit": ""
+    },
+    {
+     "key": "launch.rail_height_m",
+     "type": "float",
+     "default": 1.5,
+     "label": "Высота среза направляющей",
+     "unit": "м",
+     "hint": "высота среза направляющей над землёй"
+    },
+    {
+     "key": "launch.mount_incidence_deg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Угол установки на направляющей",
+     "unit": "°",
+     "hint": "угол установки самолёта на направляющей (к её оси)"
+    },
+    {
+     "key": "launch.booster_count",
+     "type": "int",
+     "default": 1,
+     "label": "Число ускорителей",
+     "unit": "шт"
+    },
+    {
+     "key": "launch.booster_thrust_N",
+     "type": "float",
+     "default": 0.0,
+     "label": "Средняя тяга ускорителя",
+     "unit": "Н",
+     "hint": "средняя тяга одного ускорителя"
+    },
+    {
+     "key": "launch.booster_burn_s",
+     "type": "float",
+     "default": 1.0,
+     "label": "Время работы ускорителя",
+     "unit": "с"
+    },
+    {
+     "key": "launch.thrust_profile",
+     "type": "str",
+     "default": "flat",
+     "label": "Профиль тяги",
+     "unit": "",
+     "options": [
+      [
+       "flat",
+       "постоянный"
+      ],
+      [
+       "progressive",
+       "нарастающий"
+      ],
+      [
+       "regressive",
+       "убывающий"
+      ]
+     ],
+     "hint": "flat | progressive | regressive"
+    },
+    {
+     "key": "launch.booster_angle_deg",
+     "type": "float",
+     "default": 10.0,
+     "label": "Наклон тяги ускорителя",
+     "unit": "°",
+     "hint": "наклон тяги к оси самолёта (+ — вверх)"
+    },
+    {
+     "key": "launch.thrust_line_offset_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Смещение линии тяги от ЦМ",
+     "unit": "м",
+     "hint": "расстояние линии тяги от ЦМ; + — кабрирующий момент"
+    },
+    {
+     "key": "launch.booster_case_mass_kg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Масса корпуса ускорителя",
+     "unit": "кг",
+     "hint": "корпус (сбрасывается после выгорания)"
+    },
+    {
+     "key": "launch.propellant_mass_kg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Масса топлива (0 — по Isp)",
+     "unit": "кг",
+     "hint": "0 — по удельному импульсу"
+    },
+    {
+     "key": "launch.isp_s",
+     "type": "float",
+     "default": 220.0,
+     "label": "Удельный импульс",
+     "unit": "с",
+     "hint": "удельный импульс твёрдого топлива"
+    },
+    {
+     "key": "launch.jettison_delay_s",
+     "type": "float",
+     "default": 0.3,
+     "label": "Задержка сброса",
+     "unit": "с"
+    },
+    {
+     "key": "launch.engine_on",
+     "type": "bool",
+     "default": true,
+     "label": "Маршевый двигатель на максимале",
+     "unit": "",
+     "hint": "маршевый двигатель на максимале во время старта"
+    },
+    {
+     "key": "launch.engine_offset_m",
+     "type": "float",
+     "default": 0.0,
+     "label": "Смещение тяги маршевого двигателя",
+     "unit": "м",
+     "hint": "смещение линии тяги маршевого двигателя (+ — кабрирование)"
+    },
+    {
+     "key": "launch.autopilot",
+     "type": "bool",
+     "default": true,
+     "label": "Автопилот тангажа",
+     "unit": "",
+     "hint": "удержание угла тангажа рулём высоты"
+    },
+    {
+     "key": "launch.pitch_hold_deg",
+     "type": "float",
+     "default": 0.0,
+     "label": "Удерживаемый тангаж (0 — угол направляющей)",
+     "unit": "°",
+     "hint": "0 — угол направляющей"
+    },
+    {
+     "key": "launch.elevator_max_deg",
+     "type": "float",
+     "default": 20.0,
+     "label": "Макс. руль высоты на старте",
+     "unit": "°"
+    },
+    {
+     "key": "launch.n_max_allow",
+     "type": "float",
+     "default": 15.0,
+     "label": "Допустимая перегрузка nx",
+     "unit": "",
+     "hint": "допустимая продольная перегрузка (оборудование, конструкция)"
+    },
+    {
+     "key": "launch.min_speed_factor",
+     "type": "float",
+     "default": 1.1,
+     "label": "Безопасная скорость k·VS",
+     "unit": "",
+     "hint": "безопасная скорость = k·VS (взлётная конфигурация)"
+    },
+    {
+     "key": "launch.sim_time_s",
+     "type": "float",
+     "default": 8.0,
+     "label": "Время моделирования",
+     "unit": "с"
+    },
+    {
+     "key": "launch.booster_x_m",
+     "type": "float",
+     "default": -0.3,
+     "label": "Ускоритель от ЦМ по оси",
+     "unit": "м",
+     "hint": "ускоритель от ЦМ по оси (+ вперёд); высота — по линии тяги"
+    },
+    {
+     "key": "launch.rail_z_m",
+     "type": "float",
+     "default": -0.3,
+     "label": "Опоры направляющей ниже ЦМ",
+     "unit": "м",
+     "hint": "плоскость опор направляющей ниже ЦМ"
+    },
+    {
+     "key": "launch.monte_carlo_runs",
+     "type": "int",
+     "default": 300,
+     "label": "Статистических испытаний",
+     "unit": "шт",
+     "hint": "статистические испытания полного расчёта пиростарта"
+    },
+    {
+     "key": "launch.design_crosswind_ms",
+     "type": "float",
+     "default": 7.0,
+     "label": "Расчётный боковой ветер",
+     "unit": "м/с"
+    },
+    {
+     "key": "launch.sites",
+     "type": "json",
+     "default": [
+      [
+       0.0,
+       -40.0
+      ],
+      [
+       0.0,
+       45.0
+      ],
+      [
+       1500.0,
+       35.0
+      ],
+      [
+       3000.0,
+       25.0
+      ]
+     ],
+     "label": "Площадки [высота, температура]",
+     "unit": "JSON"
+    }
+   ]
+  },
+  {
+   "key": "meta",
+   "title": "Проект и заказчик",
+   "doc": "",
+   "fields": [
+    {
+     "key": "meta.company",
+     "type": "str",
+     "default": "AeroCalc Engineering",
+     "label": "Организация",
+     "unit": ""
+    },
+    {
+     "key": "meta.client",
+     "type": "str",
+     "default": "",
+     "label": "Заказчик / программа",
+     "unit": "",
+     "hint": "заказчик / программа"
+    },
+    {
+     "key": "meta.project",
+     "type": "str",
+     "default": "",
+     "label": "Проект",
+     "unit": ""
+    },
+    {
+     "key": "meta.engineer",
+     "type": "str",
+     "default": "",
+     "label": "Инженер",
+     "unit": ""
+    },
+    {
+     "key": "meta.revision",
+     "type": "str",
+     "default": "A",
+     "label": "Ревизия",
+     "unit": ""
+    },
+    {
+     "key": "meta.notes",
+     "type": "str",
+     "default": "",
+     "label": "Примечания",
+     "unit": ""
+    }
+   ]
+  }
+ ],
+ "order": [
+  "",
+  "wing",
+  "wing.takeoff",
+  "wing.landing",
+  "htail",
+  "vtail",
+  "fuselage",
+  "nacelles",
+  "propulsion",
+  "mass",
+  "operations",
+  "structure",
+  "structure.material",
+  "inertia",
+  "controls",
+  "requirements",
+  "mission",
+  "fatigue",
+  "weights",
+  "gear",
+  "tail_booms",
+  "launch",
+  "meta"
+ ]
+}

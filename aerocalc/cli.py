@@ -408,33 +408,40 @@ def cmd_airfoil_catalog(a):
     return 0
 
 
-def cmd_airfoil_use(a):
+def airfoil_use_data(data: dict, name: str, spec: str | None = None, base_dir=None) -> tuple[dict, dict]:
+    """Поставить профиль на крыло в исходных данных (dict): профиль, толщина, Clmax по вязкой поляре при Re 1.2·VS."""
     from .aerodynamics import Aerodynamics
     from .airfoils import get_airfoil
     from .atmosphere import isa
     from .model import Aircraft
     from .neuralfoil import viscous_polar
     from .units import G0
+    af = get_airfoil(name)
+    spec = spec or name
+    w = data.setdefault("wing", {})
+    old = (w.get("airfoil"), w.get("thickness_ratio"), w.get("airfoil_clmax"))
+    w["airfoil"] = spec if spec.lower().endswith(".dat") else af.name.replace("NACA ", "")
+    w["thickness_ratio"] = round(af.properties()["thickness"], 4)
+    ac = Aircraft.from_dict(data, base_dir)
+    aero = Aerodynamics(ac)
+    at = isa(0.0)
+    vs = (2 * ac.mass.mtow * G0 / (at.rho * ac.wing.area * aero.clmax("clean"))) ** 0.5
+    re = at.rho * 1.2 * vs * aero.pf.mac / at.mu
+    w["airfoil_clmax"] = round(viscous_polar(name, re)["cl_max"], 3)
+    return data, {"old": old, "re": re, "title": af.title}
+
+
+def cmd_airfoil_use(a):
     src = Path(a.aircraft)
     data = json.loads(src.read_text(encoding="utf-8"))
-    af = get_airfoil(a.name)
     spec = a.name
     if a.name.lower().endswith(".dat"):                     # свой файл — копия рядом с исходными данными
         dst = (Path(a.output) if a.output else src).resolve().parent / Path(a.name).name
         if Path(a.name).resolve() != dst:
             dst.write_text(Path(a.name).read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
         spec = dst.name
-    w = data.setdefault("wing", {})
-    old = (w.get("airfoil"), w.get("thickness_ratio"), w.get("airfoil_clmax"))
-    w["airfoil"] = spec if spec.lower().endswith(".dat") else af.name.replace("NACA ", "")
-    w["thickness_ratio"] = round(af.properties()["thickness"], 4)
-    ac = Aircraft.from_dict(data)
-    aero = Aerodynamics(ac)
-    at = isa(0.0)
-    vs = (2 * ac.mass.mtow * G0 / (at.rho * ac.wing.area * aero.clmax("clean"))) ** 0.5
-    re = at.rho * 1.2 * vs * aero.pf.mac / at.mu
-    clmax = viscous_polar(a.name, re)["cl_max"]
-    w["airfoil_clmax"] = round(clmax, 3)
+    data, info = airfoil_use_data(data, a.name, spec)
+    w, old, re = data["wing"], info["old"], info["re"]
     out = Path(a.output) if a.output else src
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"  wing.airfoil: {old[0]} → {w['airfoil']}")

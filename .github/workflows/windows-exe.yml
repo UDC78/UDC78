@@ -12,6 +12,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Подпись включается, только если в Settings → Secrets → Actions сохранены сертификат и пароль.
+      HAS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,10 +25,10 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pyinstaller pytest
+          pip install -e . pyinstaller pytest pywebview
 
       - name: Tests
-        run: python -m pytest -q tests/test_airfoils.py
+        run: python -m pytest -q tests/test_airfoils.py tests/test_app_shell.py
 
       - name: Build exe
         run: pyinstaller packaging/aerocalc.spec --noconfirm
@@ -37,12 +40,73 @@ jobs:
           dist\AeroCalc\aerocalc-cli.exe analyze dist\AeroCalc\_internal\examples\light_aircraft.json -o smoke --modules aero,airfoil,propulsion --no-viewer
           if (!(Test-Path smoke\report.html)) { exit 1 }
           dist\AeroCalc\aerocalc-cli.exe airfoil-search clark --limit 3
+          $p = Start-Process dist\AeroCalc\AeroCalc.exe -ArgumentList "--selftest","--workdir","$pwd\shelltest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "selftest окна: код $($p.ExitCode)"; exit 1 }
+          if (!(Test-Path shelltest\examples\light_aircraft.json)) { exit 1 }
+
+      - name: Sign exe
+        if: env.HAS_CERT == 'true'
+        shell: pwsh
+        env:
+          CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:CERT_PFX))
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $st.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p "$env:CERT_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist\AeroCalc\AeroCalc.exe dist\AeroCalc\aerocalc-cli.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: WebView2 bootstrapper
+        shell: pwsh
+        continue-on-error: true
+        run: Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile dist\MicrosoftEdgeWebview2Setup.exe
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = python -c "import aerocalc; print(aerocalc.__version__)"
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $cand = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $cand)) { choco install innosetup -y --no-progress | Out-Null }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          } else { $iscc = $iscc.Source }
+          & $iscc "/DMyAppVersion=$ver" packaging\aerocalc.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\*-setup.exe
+
+      - name: Sign installer
+        if: env.HAS_CERT == 'true'
+        shell: pwsh
+        env:
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $st.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p "$env:CERT_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 (Get-ChildItem dist\*-setup.exe).FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item "$env:RUNNER_TEMP\cert.pfx"
+
+      - name: Installer test (silent install, selftest, uninstall)
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\*-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/DIR=$pwd\inst","/TASKS=" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $p = Start-Process inst\AeroCalc.exe -ArgumentList "--selftest","--workdir","$pwd\insttest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $p = Start-Process inst\unins000.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Zip
         shell: pwsh
         run: |
           Copy-Item README.md dist\AeroCalc\
           Compress-Archive -Path dist\AeroCalc -DestinationPath AeroCalc-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AeroCalc-setup
+          path: dist/*-setup.exe
 
       - uses: actions/upload-artifact@v4
         with:
@@ -53,4 +117,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: AeroCalc-windows.zip
+          files: |
+            AeroCalc-windows.zip
+            dist/*-setup.exe

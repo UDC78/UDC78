@@ -1,6 +1,7 @@
 """Пути к данным программы: в исходниках и в собранном exe (PyInstaller)."""
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -22,3 +23,16 @@ def user_dir() -> Path:
     home = Path.home()
     docs = home / "Documents"
     return (docs if docs.is_dir() else home) / "AeroCalc"
+
+
+def prepare_examples(dest: Path | None = None) -> Path:
+    """Скопировать примеры в рабочую папку пользователя (не перезаписывая изменённые им файлы)."""
+    dest = Path(dest or user_dir()) / "examples"
+    src = examples_dir()
+    for f in src.rglob("*"):
+        if f.is_file():
+            t = dest / f.relative_to(src)
+            if not t.exists():
+                t.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, t)
+    return dest
