@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import html
 import io
+import re
 from pathlib import Path
 
 from . import plots
@@ -14,11 +15,14 @@ RU = {
     "VR": "VR — подъём передней опоры", "VLOF": "VLOF — отрыв", "V2": "V2 — безопасная скорость взлёта",
     "VREF": "VREF — скорость захода на посадку", "VMD_min_drag": "Скорость минимального сопротивления",
     "VMP_min_power": "Скорость минимальной мощности", "VMO_VC": "VMO / VC", "VA_manoeuvre": "VA — манёвренная",
-    "fuel": "Топливо", "maintenance": "ТО и ремонт", "engine_reserve": "Резерв на двигатели",
-    "fees": "Аэропортовые/навигационные сборы", "crew": "Экипаж", "insurance": "Страхование",
-    "hangar": "Ангар", "training": "Обучение", "management": "Управление", "depreciation": "Амортизация",
-    "interest": "Проценты по кредиту", "wing": "Крыло", "htail": "ГО", "vtail": "ВО",
+    "wing": "Крыло", "htail": "ГО", "vtail": "ВО",
     "fuselage": "Фюзеляж", "nacelles": "Гондолы", "misc": "Прочее", "total": "Итого",
+    "main_gear": "Основные опоры шасси", "nose_gear": "Передняя опора", "engine_installed": "Двигатели (с установкой)",
+    "fuel_system": "Топливная система", "flight_controls": "Система управления", "instruments": "Приборы",
+    "hydraulics": "Гидросистема", "electrical": "Электросистема", "avionics": "Авионика / БРЭО",
+    "furnishings": "Оборудование кабины", "air_conditioning": "СКВ и ПОС", "apu": "ВСУ",
+    "short_period": "Короткопериодическое", "phugoid": "Фугоидное", "dutch_roll": "Голландский шаг",
+    "roll": "Крен (апериодическое)", "spiral": "Спиральное",
 }
 
 CSS = """
@@ -148,6 +152,10 @@ def build_html(r: dict) -> str:
                          ["Дальность планирования с крейс. высоты, км", g["distance_from_cruise_alt_km"]]], ["", ""]))
         s.append(_figs(r, "performance"))
 
+    s.extend(_sec_propulsion(r))
+    s.extend(_sec_maneuver(r))
+    s.extend(_sec_design(r))
+
     if "stall" in r:
         st = r["stall"]
         cs = st["critical_section"]
@@ -201,6 +209,9 @@ def build_html(r: dict) -> str:
                  f"(желательно > 2 для удаления от флаттера; окончательно — флаттерный расчёт).</p>")
         s.append(_figs(r, "structures"))
 
+    s.extend(_sec_flutter(r))
+    s.extend(_sec_fatigue(r))
+
     if "stability" in r:
         sb = r["stability"]
         s.append("<h2>7. Продольная устойчивость</h2>")
@@ -213,40 +224,220 @@ def build_html(r: dict) -> str:
         for n_ in sb["notes"]:
             s.append(f"<div class='warn'>{html.escape(n_)}</div>")
 
-    if "economics" in r:
-        e = r["economics"]
-        cur = e["currency"]
-        s.append("<h2>8. Экономика и бизнес-модель</h2>")
-        s.append(_table([[RU.get(k, k), v] for k, v in e["variable_per_hour"].items()] +
-                        [["Переменные, за час", e["variable_cost_per_hour"]]],
-                        ["Переменные расходы", f"{cur}/ч"]))
-        s.append(_table([[RU.get(k, k), v] for k, v in e["fixed_per_year"].items()] +
-                        [["Постоянные, за год", e["fixed_cost_per_year"]]], ["Постоянные расходы", f"{cur}/год"]))
-        ch, op, ow = e["charter"], e["operator"], e["owner"]
-        s.append(_table([
-            ["Полная стоимость лётного часа", e["total_cost_per_hour"]],
-            ["Себестоимость кресло-км", e["cost_per_seat_km"]],
-            ["Годовые расходы", e["annual_cost"]],
-            ["Владелец: доход от чартера в год", ch["revenue"]],
-            ["Владелец: чистая стоимость своего лётного часа", ow["net_cost_per_owner_hour"]],
-            ["Владелец + чартер: NPV", ch["npv"]],
-            ["Оператор (весь налёт — чартер): NPV", op["npv"]],
-            ["Оператор: IRR, %", None if op["irr"] is None else 100 * op["irr"]],
-            ["Оператор: ставка чартера для NPV = 0", op["required_rate_for_npv0"]],
-            ["Безубыточный чартерный налёт, ч/год", ch["breakeven_charter_hours"]],
-        ], ["Показатель", cur]))
-        s.append(f"<p>Вывод: {html.escape(ch['verdict'])}.</p>")
-        s.append(_figs(r, "economics"))
+    s.extend(_sec_dynamics(r))
 
     s.append("<footer>Расчёт выполнен инженерными методами предварительного проектирования (ISA, панельный "
-             "метод Хесса–Смита, метод дискретных вихрей, методики DATCOM/Raymer/Torenbeek, балочная МКЭ, "
-             "CS-23/CS-25). Результаты предназначены для концептуальной и предэскизной стадий и не заменяют "
+             "метод Хесса–Смита, метод дискретных вихрей, методики DATCOM/Raymer/Torenbeek/Mattingly, балочная МКЭ, V-g флаттер, "
+             "Майнер/Пэрис, MIL-F-8785C, CS-23/CS-25/MIL-A-8861). Результаты предназначены для концептуальной и предэскизной стадий и не заменяют "
              "сертификационных расчётов, CFD/FEM высокого порядка (входные файлы ANSYS формируются командой "
              "<code>aerocalc ansys</code>) и лётных испытаний. "
              f"Время расчёта {m.get('runtime_s', 0):.2f} с.</footer>")
+    body = "".join(s)
+    num = iter(range(1, 100))
+    body = re.sub(r"<h2>(?:\d+\. )?", lambda _m: f"<h2>{next(num)}. ", body)
     return ("<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'>"
             f"<title>{html.escape(m['aircraft'])} — отчёт AeroCalc</title><style>{CSS}</style></head><body>"
-            + "".join(s) + "</body></html>")
+            + body + "</body></html>")
+
+
+def _ok(flag, yes="выполнено", no="НЕ выполнено"):
+    return f"<span class='ok'>{yes}</span>" if flag else f"<span class='bad'>{no}</span>"
+
+
+def _lvl(v):
+    if v is None:
+        return "—"
+    return {1: "1", 2: "2", 3: "3"}.get(v, "хуже 3")
+
+
+def _sec_propulsion(r):
+    if "propulsion" not in r:
+        return []
+    pr = r["propulsion"]
+    s = ["<h2>Силовая установка</h2>"]
+    kind = {"afterburning": "ТРДДФ (форсажный, смешение потоков)", "turbofan": "ТРДД",
+            "turboprop": "ТВД", "piston": "ПД", "propeller": "винтовая"}.get(pr["type"], pr["type"])
+    s.append(f"<p>Тип: {kind}, двигателей: {pr['n_engines']}. Суммарная стартовая тяга (H = 0, M = 0): "
+             f"{_f(pr['static_thrust_sl_N'] / 1e3, 1)} кН. Высотно-скоростные характеристики — по "
+             f"модели Mattingly (θ-break, дроссельное отношение).</p>")
+    rows = pr["decks"]["max"]
+    alts = sorted({x["h_m"] for x in rows})
+    machs = sorted({x["mach"] for x in rows})[::2]
+    tab = []
+    for h in alts:
+        line = [f"{h:.0f}"]
+        for M in machs:
+            x = next(z for z in rows if z["h_m"] == h and z["mach"] == M)
+            line.append(x["thrust_N"] / 1e3)
+        tab.append(line)
+    s.append("<h3>Тяга на максимальном режиме, кН</h3>")
+    s.append(_table(tab, ["H, м"] + [f"M {m:.1f}" for m in machs]))
+    s.append(_figs(r, "propulsion"))
+    return s
+
+
+def _sec_maneuver(r):
+    if "maneuver" not in r:
+        return []
+    mv = r["maneuver"]
+    d = mv["doghouse"]
+    s = ["<h2>Манёвренность (энергетический метод)</h2>"]
+    s.append(f"<p>Расчётная масса {_f(mv['mass_kg'], 0)} кг, тяговооружённость у земли "
+             f"{_f(mv['thrust_to_weight_sl'])}, удельная нагрузка на крыло {_f(mv['wing_loading_kg_m2'], 0)} кг/м².</p>")
+    rows = [["Высота анализа манёвра, м", d["h_m"]],
+            ["Угловая скорость (corner speed), kt / M", f"{d['corner_speed_kt']:.0f} / {d['corner_mach']:.2f}"],
+            ["Макс. предельная угл. скорость разворота, °/с",
+             f"{d['max_instantaneous_rate']['deg_s']:.1f} (M {d['max_instantaneous_rate']['mach']:.2f})"]]
+    if d.get("max_sustained_rate"):
+        ms = d["max_sustained_rate"]
+        rows.append(["Макс. установившаяся угл. скорость, °/с",
+                     f"{ms['deg_s']:.1f} (M {ms['mach']:.2f}, n = {ms['n']:.1f})"])
+    if mv.get("doghouse_mil", {}).get("max_sustained_rate"):
+        ms = mv["doghouse_mil"]["max_sustained_rate"]
+        rows.append(["То же без форсажа, °/с", f"{ms['deg_s']:.1f} (M {ms['mach']:.2f}, n = {ms['n']:.1f})"])
+    ru = mv.get("rutowski") or {}
+    if ru.get("reachable"):
+        rows.append([f"Мин. время набора до H = {ru['target_h_m']:.0f} м, M {ru['target_mach']:.2f} "
+                     "(траектория Рутовски), с", ru["time_s"]])
+    for acc in mv.get("accelerations", []):
+        t = acc["time_s"]
+        rows.append([f"Разгон M {acc['from']:.2f} → {acc['to']:.2f} на H = {acc['h_m']:.0f} м, с",
+                     f"{t:.0f}" if t is not None and t < 899 else f"не достигается (макс. M {acc['reached_mach']:.2f})"])
+    s.append(_table(rows, ["Параметр", "Значение"]))
+    s.append(_figs(r, "maneuver"))
+    return s
+
+
+def _sec_design(r):
+    if "design" not in r:
+        return []
+    dz = r["design"]
+    c, ms, w = dz["constraint"], dz["mission"], dz["weights"]
+    s = ["<h2>Проектный анализ: ограничения, задача, массы</h2>", "<h3>Диаграмма ограничений (Mattingly)</h3>"]
+    s.append(_table([[x["constraint"], x["required"], x["actual"], x["margin_pct"],
+                      "да" if x["ok"] else "НЕТ"] for x in c["checks"]],
+                    ["Требование", "Требуется", "Фактически", "Запас, %", "Выполнено"]))
+    dp = c["design_point"]
+    txt = (f"Проектная точка: W/S = {dp['ws']:.0f} Н/м², T/W = {dp['tw']:.3f}. "
+           + ("Все требования выполнены." if c["all_ok"] else "Есть невыполненные требования — см. таблицу."))
+    if c.get("optimum"):
+        txt += (f" Минимальная T/W, удовлетворяющая всем ограничениям: {c['optimum']['tw']:.3f} при "
+                f"W/S = {c['optimum']['ws']:.0f} Н/м².")
+    s.append(f"<p>{txt}</p>")
+    s.append(f"<h3>Расчёт боевой (транспортной) задачи «{html.escape(ms['name'])}»</h3>")
+    kind = "Радиус действия" if ms["result_kind"] == "radius" else "Дальность"
+    s.append(_table([[plots.SEG_RU.get(x["segment"], x["segment"]), x["mass_start_kg"], x["fuel_kg"], x["distance_km"], x["time_min"]]
+                     for x in ms["segments"]], ["Этап", "Масса в начале, кг", "Топливо, кг", "Путь, км", "Время, мин"]))
+    s.append(f"<p>{kind}: <b>{_f(ms['result_km'], 0)} км</b>; взлётная масса {_f(ms['tow_kg'], 0)} кг, "
+             f"нагрузка {_f(ms['payload_kg'], 0)} кг, топливо {_f(ms['fuel_loaded_kg'], 0)} кг, "
+             f"полётное время {_f(ms['block_time_h'])} ч. {'' if ms['feasible'] else '<span class=bad>Задача невыполнима</span>'}</p>")
+    s.append(f"<h3>Массовая сводка (Raymer, класс II, коэффициенты «{w['method']}»)</h3>")
+    s.append(_table([[RU.get(k, k), v] for k, v in w["components_kg"].items()] +
+                    [["Масса пустого (оценка)", w["empty_mass_estimate_kg"]], ["Масса пустого (исходные)", w["oew_input_kg"]],
+                     ["Расхождение, %", w["difference_pct"]]], ["Агрегат", "кг"]))
+    s.append(f"<p>Расчётная перегрузка (разрушающая) {w['n_ultimate']:.2f}. Масса конструкции планера "
+             f"{_f(w['structure_kg'], 0)} кг.</p>")
+    s.append(_figs(r, "design"))
+    return s
+
+
+def _sec_flutter(r):
+    if "flutter" not in r:
+        return []
+    fl = r["flutter"]
+    s = ["<h2>Аэроупругость: флаттер</h2>"]
+    s.append(f"<p>Метод: {html.escape(fl['method'])}, {fl['n_modes']} тонов, конструкционное демпфирование "
+             f"g = {fl['structural_damping']:.3f}. Собственные частоты: "
+             + ", ".join(f"{f:.1f}" for f in fl["modal_freqs_hz"]) + " Гц.</p>")
+    rows = []
+    for k, cs in fl["cases"].items():
+        for x in cs["crossings"]:
+            rows.append([k, x["mode"], x["criterion"], x["V_eas_kt"], x["V_tas_kt"], x["f_hz"]])
+    if rows:
+        s.append(_table(rows, ["Высота", "Тон", "Критерий", "V EAS, kt", "V TAS, kt", "f, Гц"]))
+    s.append(f"<p>{_ok(fl['ok'], 'Норма по флаттеру выполнена', 'Норма по флаттеру НЕ выполнена')}: "
+             f"{html.escape(fl['verdict'])}.</p>")
+    s.append(_figs(r, "flutter"))
+    return s
+
+
+def _sec_fatigue(r):
+    if "fatigue" not in r:
+        return []
+    fa = r["fatigue"]
+    cr = fa["crack"]
+    s = ["<h2>Усталость и живучесть (damage tolerance)</h2>"]
+    s.append(f"<p>Спектр нагружения: «{fa['spectrum']}» ({html.escape(fa['spectrum_note'])}). Напряжение в нижней "
+             f"панели у корня при 1g: {fa['sigma_1g_MPa']:.1f} МПа, при эксплуатационной перегрузке "
+             f"{fa['sigma_limit_MPa']:.0f} МПа; Kt = {fa['kt']:.1f}.</p>")
+    s.append(_table([[f"{x['n_min']:.1f} … {x['n_max']:.1f}", x["cycles_per_1000h"], x["sigma_max_MPa"],
+                      x["sigma_min_MPa"], x["N_allow"], x["damage"]] for x in fa["cycles"]],
+                    ["Цикл перегрузки", "Циклов/1000 ч", "σmax, МПа", "σmin, МПа", "N допуст.", "Повреждение"]))
+    s.append(_table([["Суммарное повреждение на 1000 ч (Майнер)", fa["damage_per_1000h"]],
+                     ["Расчётная долговечность, ч", fa["fatigue_life_h"]],
+                     ["Безопасный ресурс (с коэфф. надёжности), ч", fa["safe_life_h"]],
+                     ["Назначенный ресурс, ч", fa["design_life_h"]],
+                     ["Начальный дефект, мм", cr["a0_mm"]], ["Критическая длина трещины, мм", cr["a_crit_mm"]],
+                     ["Время роста трещины до критической, ч", cr["growth_life_h"]],
+                     ["Интервал осмотров, ч", cr["inspection_interval_h"]]], ["Параметр", "Значение"]))
+    s.append(f"<p>Безопасный ресурс: {_ok(fa['safe_life_ok'])}. Живучесть: {_ok(cr['ok'])}.</p>")
+    s.append(_figs(r, "fatigue"))
+    return s
+
+
+def _sec_dynamics(r):
+    if "dynamics" not in r:
+        return []
+    dy = r["dynamics"]
+    s = ["<h2>Динамика полёта и характеристики управляемости</h2>",
+         f"<p>Линеаризованные уравнения движения (продольное и боковое), уровни по MIL-F-8785C, класс самолёта "
+         f"{html.escape(str(dy['aircraft_class']))}. Уровень 1 — отличные характеристики, 2 — приемлемые "
+         f"с повышенной нагрузкой на лётчика, 3 — управляем, но на пределе.</p>"]
+    for c in dy["conditions"]:
+        lon, lat, lv = c["longitudinal"], c["lateral"], c["levels"]
+        sp, ph, dr = lon["short_period"], lon["phugoid"], lat["dutch_roll"]
+        s.append(f"<h3>{html.escape(c['name'])}: H = {c['h_m']:.0f} м, M = {c['mach']:.2f}, "
+                 f"V = {c['V_kt']:.0f} kt, m = {c['mass_kg']:.0f} кг, категория {c['category']}</h3>")
+        if sp.get("aperiodic"):
+            sp_txt = ("апериодическое, неустойчиво (T₂ = " + _f(sp.get("t_double_s")) + " с)"
+                      if sp.get("t_double_s") else "апериодическое")
+        else:
+            sp_txt = f"ωn = {sp['wn']:.2f} рад/с, ζ = {sp['zeta']:.2f}, CAP = {_f(c['cap'])}"
+        ph_txt = (f"T = {ph['period_s']:.0f} с, ζ = {ph['zeta']:.3f}" if ph.get("period_s") else "апериодическое")
+        dr_txt = (f"ωn = {dr['wn']:.2f} рад/с, ζ = {dr['zeta']:.3f}" if dr.get("zeta") is not None else "—")
+        rl = lat["roll"]
+        sl = lat["spiral"]
+        sl_txt = (f"T₂ = {sl['t_double_s']:.0f} с (неуст.)" if sl.get("t_double_s") else
+                  f"T½ = {sl['t_half_s']:.0f} с" if sl.get("t_half_s") else "—")
+        rows = [[RU["short_period"], sp_txt, _lvl(lv["short_period"])],
+                [RU["phugoid"], ph_txt, _lvl(lv["phugoid"])],
+                [RU["dutch_roll"], dr_txt, _lvl(lv["dutch_roll"])],
+                [RU["roll"], f"τ = {rl['tau_s']:.2f} с" if rl.get("tau_s") else "—", _lvl(lv["roll"])],
+                [RU["spiral"], sl_txt, _lvl(lv["spiral"])]]
+        if "sas" in c:
+            sa = c["sas"]
+            spc = sa["closed_loop"]["short_period"]
+            rows.append(["Короткопериодическое с САУ (ЭДСУ)",
+                         f"Kα = {sa['K_alpha_deg_per_deg']:.2f} °/°, Kq = {sa['K_q_deg_per_deg_s']:.2f} °/(°/с) → "
+                         f"ωn = {spc.get('wn') or 0:.2f}, ζ = {spc.get('zeta') or 0:.2f}",
+                         _lvl(sa["level_short_period"])])
+        if "yaw_damper" in c:
+            yd = c["yaw_damper"]
+            d2 = yd["closed_loop"]["dutch_roll"]
+            rows.append(["Голландский шаг с демпфером рыскания",
+                         f"Kr = {yd['K_r_deg_per_deg_s']:.2f} °/(°/с) → ζ = {d2.get('zeta') or 0:.2f}",
+                         _lvl(yd["level_dutch_roll"])])
+        s.append(_table(rows, ["Движение", "Характеристики", "Уровень"]))
+        tr = c["trim"]
+        s.append(f"<p>Расход руля высоты на единицу перегрузки {tr['delta_e_per_g_deg']:.2f} °/g, "
+                 f"α на 1g {tr['alpha_per_g_deg']:.2f}°, nα = {c['n_alpha']:.1f} g/рад, манёвренная точка "
+                 f"{100 * tr['maneuver_point_mac']:.1f} % САХ (запас {100 * tr['maneuver_margin']:.1f} % САХ).</p>")
+    dp = dy["conditions"][0]["departure"]
+    s.append(f"<h3>Сваливание в штопор</h3><p>Cnβ,дин &lt; 0 при α = {_f(dp['alpha_cnb_dyn_negative'], 0)}°, "
+             f"LCDP &lt; 0 при α = {_f(dp['alpha_lcdp_negative'], 0)}°, α сваливания {dp['alpha_stall_deg']:.1f}°. "
+             f"Вывод: {html.escape(dp['verdict'])}.</p>")
+    s.append(_figs(r, "dynamics"))
+    return s
 
 
 def write_report(r: dict, path: str | Path) -> str:

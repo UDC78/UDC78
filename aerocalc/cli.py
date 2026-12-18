@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .analysis import ALL_MODULES
 
 
 def _print_summary(res):
@@ -102,7 +103,7 @@ def main(argv=None):
     s = sub.add_parser("analyze", help="полный расчёт самолёта")
     s.add_argument("aircraft")
     s.add_argument("-o", "--output", default="out")
-    s.add_argument("--modules", help="через запятую: airfoil,performance,stall,loads,structures,stability,economics")
+    s.add_argument("--modules", help="через запятую: " + ",".join(ALL_MODULES))
     s.set_defaults(func=cmd_analyze)
 
     s = sub.add_parser("airfoil", help="2D панельный расчёт профиля NACA 4-digit")

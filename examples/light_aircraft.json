@@ -81,7 +81,8 @@
     "reserve_fuel_fraction": 0.15,
     "climb_fuel_fraction": 0.04,
     "misc_drag_fraction": 0.7,
-    "stall_warning_margin": 1.07
+    "stall_warning_margin": 1.07,
+    "aircraft_class": "I"
   },
   "structure": {
     "material": {
@@ -96,43 +97,20 @@
     "front_spar": 0.15,
     "rear_spar": 0.65,
     "box_height_factor": 0.9,
-    "skin_t_root": 0.0012,
-    "skin_t_tip": 0.0006,
-    "web_t_root": 0.0025,
+    "skin_t_root": 0.001,
+    "skin_t_tip": 0.0007,
+    "web_t_root": 0.0016,
     "web_t_tip": 0.001,
     "stringer_factor": 1.3,
-    "stringer_pitch": 0.07,
+    "stringer_pitch": 0.04,
     "elastic_axis": 0.4,
     "wing_mass": 120,
     "fuel_span_fraction": 0.5,
     "point_masses": [],
     "safety_factor": 1.5,
     "n_elements": 30,
-    "spar_cap_area_root": 0.0008,
+    "spar_cap_area_root": 0.0003,
     "spar_cap_area_tip": 6e-05
-  },
-  "economics": {
-    "currency": "USD",
-    "fuel_price_per_kg": 2.6,
-    "aircraft_price": 480000,
-    "residual_value_fraction": 0.55,
-    "ownership_years": 10,
-    "annual_flight_hours": 350,
-    "average_stage_hours": 1.2,
-    "crew_cost_per_year": 0,
-    "maintenance_per_fh": 55,
-    "engine_reserve_per_fh": 28,
-    "fees_per_flight": 35,
-    "insurance_rate": 0.015,
-    "hangar_per_year": 6500,
-    "training_per_year": 2500,
-    "management_per_year": 0,
-    "loan_fraction": 0.5,
-    "interest_rate": 0.07,
-    "discount_rate": 0.08,
-    "charter_rate_per_hour": 320,
-    "charter_hours_fraction": 0.7,
-    "load_factor": 0.6
   },
   "meta": {
     "company": "AeroCalc Engineering",
@@ -141,5 +119,51 @@
     "engineer": "Инженер-расчётчик",
     "revision": "A",
     "notes": "Демонстрационные данные"
+  },
+  "requirements": {
+    "takeoff_ground_roll_m": 300,
+    "landing_ground_roll_m": 250,
+    "ceiling_m": 4500,
+    "combat_weight_fraction": 1.0
+  },
+  "mission": {
+    "name": "Туристический перелёт, 2 человека",
+    "payload_kg": 180,
+    "segments": [
+      {
+        "type": "warmup_takeoff"
+      },
+      {
+        "type": "climb"
+      },
+      {
+        "type": "cruise",
+        "distance_km": "range"
+      },
+      {
+        "type": "descent"
+      },
+      {
+        "type": "landing"
+      },
+      {
+        "type": "reserve",
+        "minutes": 45
+      }
+    ]
+  },
+  "fatigue": {
+    "spectrum": "general",
+    "design_life_hours": 12000,
+    "scatter_factor": 4.0,
+    "kt": 3.0
+  },
+  "weights": {
+    "method": "general",
+    "engine_dry_mass_kg": 130,
+    "avionics_mass_kg": 25,
+    "crew": 1,
+    "gear_length_m": 0.8,
+    "fuel_tanks": 2
   }
 }

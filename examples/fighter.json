@@ -1,0 +1,226 @@
+{
+  "name": "LWF-1 лёгкий многоцелевой истребитель (демонстрационный)",
+  "description": "Одноместный одномоторный ТРДДФ, M 2, статически неустойчивая компоновка с ЭДСУ, цельноповоротный стабилизатор, n = +9/−3",
+  "wing": {
+    "area": 30.0,
+    "span": 9.6,
+    "taper": 0.25,
+    "sweep_c4_deg": 32.0,
+    "dihedral_deg": 0.0,
+    "twist_tip_deg": -3.0,
+    "incidence_deg": 0.0,
+    "thickness_ratio": 0.045,
+    "airfoil": "0004",
+    "airfoil_clmax": 1.6,
+    "korn_factor": 0.87,
+    "x_le_root": 4.6,
+    "exposed_fraction": 0.8,
+    "takeoff": {
+      "dCLmax": 0.2,
+      "dCD0": 0.015,
+      "dalpha0_deg": -2.0
+    },
+    "landing": {
+      "dCLmax": 0.3,
+      "dCD0": 0.035,
+      "dalpha0_deg": -3.0
+    }
+  },
+  "htail": {
+    "area": 6.0,
+    "arm": 4.6,
+    "aspect_ratio": 2.5,
+    "sweep_c4_deg": 40.0,
+    "thickness_ratio": 0.05,
+    "efficiency": 0.95
+  },
+  "vtail": {
+    "area": 5.0,
+    "arm": 4.4,
+    "aspect_ratio": 1.3,
+    "sweep_c4_deg": 45.0,
+    "thickness_ratio": 0.05
+  },
+  "fuselage": {
+    "length": 14.8,
+    "diameter": 1.6,
+    "tail_type": "conventional",
+    "max_area": 3.4,
+    "wave_drag_efficiency": 1.6
+  },
+  "nacelles": {
+    "count": 0,
+    "length": 0,
+    "diameter": 0
+  },
+  "propulsion": {
+    "type": "afterburning",
+    "engines": 1,
+    "thrust_static_N": 115000,
+    "throttle_ratio": 1.07,
+    "dry_fraction": 0.62,
+    "tsfc_scale": 1.0
+  },
+  "mass": {
+    "mtow": 15500,
+    "mlw": 13000,
+    "oew": 8600,
+    "max_fuel": 3200,
+    "max_payload": 3700,
+    "seats": 1,
+    "cg_fwd": 0.2,
+    "cg_aft": 0.28
+  },
+  "operations": {
+    "certification": "MIL",
+    "aircraft_class": "IV",
+    "n_limit_pos": 9.0,
+    "n_limit_neg": -3.0,
+    "cruise_mach": 0.85,
+    "cruise_altitude_m": 11000,
+    "combat_altitude_m": 4500,
+    "mmo": 2.0,
+    "vmo_kt": 800,
+    "field_elevation_m": 0,
+    "runway_mu": 0.03,
+    "brake_mu": 0.45,
+    "wing_height_m": 1.0,
+    "reserve_fuel_fraction": 0.05,
+    "climb_fuel_fraction": 0.02,
+    "misc_drag_fraction": 0.08,
+    "stall_warning_margin": 1.05
+  },
+  "structure": {
+    "material": {
+      "name": "Al 7075-T6",
+      "E": 71700000000.0,
+      "G": 26900000000.0,
+      "nu": 0.33,
+      "rho": 2810,
+      "sigma_ult": 572000000.0,
+      "sigma_yield": 503000000.0
+    },
+    "front_spar": 0.15,
+    "rear_spar": 0.7,
+    "box_height_factor": 0.9,
+    "skin_t_root": 0.007,
+    "skin_t_tip": 0.002,
+    "web_t_root": 0.009,
+    "web_t_tip": 0.003,
+    "spar_cap_area_root": 0.0012,
+    "spar_cap_area_tip": 0.0001,
+    "stringer_factor": 1.8,
+    "stringer_pitch": 0.1,
+    "elastic_axis": 0.42,
+    "wing_mass": 1000,
+    "fuel_span_fraction": 0.5,
+    "point_masses": [
+      {
+        "y": 4.7,
+        "mass": 120
+      }
+    ],
+    "cg_offset": 0.02,
+    "structural_damping": 0.03,
+    "safety_factor": 1.5,
+    "n_elements": 30
+  },
+  "controls": {
+    "stabilator": true,
+    "elevator_tau": 1.0,
+    "aileron_eta_in": 0.2,
+    "aileron_eta_out": 0.65,
+    "aileron_tau": 0.45,
+    "rudder_tau": 0.5,
+    "max_elevator_deg": 25,
+    "max_aileron_deg": 20,
+    "max_rudder_deg": 30
+  },
+  "requirements": {
+    "takeoff_ground_roll_m": 650,
+    "landing_ground_roll_m": 750,
+    "cruise_mach": 0.85,
+    "cruise_altitude_m": 11000,
+    "turn_n": 5.0,
+    "turn_mach": 0.9,
+    "turn_altitude_m": 4500,
+    "ps_ms": 150,
+    "ps_mach": 0.9,
+    "ps_altitude_m": 4500,
+    "ceiling_m": 15000,
+    "supercruise_mach": 0,
+    "supercruise_altitude_m": 0,
+    "combat_weight_fraction": 0.8
+  },
+  "mission": {
+    "name": "Барражирование и манёвренный бой",
+    "payload_kg": 1000,
+    "segments": [
+      {
+        "type": "warmup_takeoff"
+      },
+      {
+        "type": "climb"
+      },
+      {
+        "type": "cruise",
+        "distance_km": "radius",
+        "mach": 0.85,
+        "altitude_m": 11000
+      },
+      {
+        "type": "loiter",
+        "minutes": 10,
+        "altitude_m": 9000
+      },
+      {
+        "type": "combat",
+        "minutes": 3,
+        "mach": 0.9,
+        "altitude_m": 4500,
+        "setting": "max"
+      },
+      {
+        "type": "climb"
+      },
+      {
+        "type": "cruise",
+        "distance_km": "radius",
+        "mach": 0.85,
+        "altitude_m": 11000
+      },
+      {
+        "type": "descent"
+      },
+      {
+        "type": "landing"
+      },
+      {
+        "type": "reserve",
+        "minutes": 20
+      }
+    ]
+  },
+  "fatigue": {
+    "spectrum": "fighter",
+    "design_life_hours": 8000,
+    "scatter_factor": 4.0,
+    "kt": 3.0
+  },
+  "weights": {
+    "method": "fighter",
+    "engine_dry_mass_kg": 1700,
+    "avionics_mass_kg": 900,
+    "crew": 1,
+    "gear_length_m": 1.0,
+    "fuel_tanks": 5
+  },
+  "meta": {
+    "company": "AeroCalc Engineering",
+    "client": "Демонстрационная программа",
+    "project": "LWF-1 аванпроект",
+    "engineer": "Инженер-расчётчик",
+    "revision": "A",
+    "notes": "Условные демонстрационные данные"
+  }
+}

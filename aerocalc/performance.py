@@ -10,6 +10,7 @@ import numpy as np
 from .aerodynamics import CONFIGS, Aerodynamics
 from .atmosphere import RHO0, isa
 from .model import Aircraft, cruise_speed
+from .propulsion import Engine
 from .units import FPM, FT, G0, KT, NM
 
 
@@ -18,36 +19,14 @@ class Performance:
         self.ac, self.aero = ac, aero
         self.S = ac.wing.area
         self.p = ac.propulsion
+        self.engine = Engine(ac)
 
     # ------------------------------------------------------------------ силовая установка
-    def thrust(self, V: float, h: float, rating: float = 1.0) -> float:
-        """Располагаемая тяга всех двигателей, Н."""
-        at = isa(h)
-        p = self.p
-        if p.type == "turbofan":
-            M = V / at.a
-            t = p.thrust_static_N * at.sigma**p.lapse_exponent * max(1 - p.mach_lapse * M, 0.1)
-            return p.engines * t * rating
-        P = self.shaft_power(h) * rating
-        A = math.pi * p.prop_diameter**2 / 4
-        t_static = (2 * at.rho * A * (0.75 * P / p.engines) ** 2) ** (1 / 3) * p.engines
-        return min(self.prop_eta(V) * P / max(V, 1.0), t_static)
+    def thrust(self, V: float, h: float, setting: str = "max") -> float:
+        return self.engine.thrust(V, h, setting)
 
-    def prop_eta(self, V: float) -> float:
-        """КПД винта фиксированного шага: максимум на крейсерской скорости, падает к малым V."""
-        x = min(max(V, 1.0) / cruise_speed(self.ac), 1.0)
-        return self.p.prop_efficiency * max(2 * x - x * x, 0.05)
-
-    def shaft_power(self, h: float) -> float:
-        s = isa(h).sigma
-        return self.p.engines * self.p.power_kW * 1e3 * max(s - (1 - s) / 7.55, 0.0)  # Гагг–Феррар
-
-    def fuel_flow(self, D: float, V: float) -> float:
-        """Расход топлива, кг/с, при тяге = D. TSFC задаётся в кг/(кгс·ч) ≡ lb/(lbf·h)."""
-        p = self.p
-        if p.type == "turbofan":
-            return p.tsfc_per_hour / 3600 * D / G0
-        return p.bsfc_kg_per_kWh * (D * V / self.prop_eta(V)) / 3.6e6
+    def fuel_flow(self, D: float, V: float, h: float) -> float:
+        return self.engine.fuel_flow(D, V, h)
 
     # ------------------------------------------------------------------ сопротивление
     def drag(self, V, h, W, config="clean", n=1.0):
@@ -103,6 +82,9 @@ class Performance:
         return {k: v / KT for k, v in res.items()}
 
     def n_limit(self) -> float:
+        op = self.ac.operations
+        if op.n_limit_pos > 0:
+            return float(op.n_limit_pos)
         W_lb = self.ac.mass.mtow / 0.45359237
         n = 2.1 + 24000 / (W_lb + 10000)
         if self.ac.operations.certification == "CS-25":
@@ -136,15 +118,19 @@ class Performance:
                         "power_av_kW": (T * V / 1e3).tolist()})
         return out
 
-    def excess(self, V, h, W):
-        D, _ = self.drag(V, h, W)
-        return self.thrust(V, h) - D
+    def excess(self, V, h, W, setting="max", n=1.0):
+        D, _ = self.drag(V, h, W, n=n)
+        return self.thrust(V, h, setting) - D
 
-    def roc_max(self, h, W):
+    def ps(self, V, h, W, setting="max", n=1.0):
+        """Удельная избыточная мощность Ps = V(T − D)/W, м/с."""
+        return self.excess(V, h, W, setting, n) * V / (W * G0)
+
+    def roc_max(self, h, W, setting="max"):
         """Максимальная вертикальная скорость (м/с) и скорость наивыгоднейшего набора."""
         vs = self.v_stall(W, h)
         V = np.linspace(1.1 * vs, max(self.v_limit(h), 1.2 * vs), 150)
-        roc = np.array([self.excess(v, h, W) * v / (W * G0) for v in V])
+        roc = np.array([self.excess(v, h, W, setting) * v / (W * G0) for v in V])
         i = int(np.argmax(roc))
         return float(roc[i]), float(V[i])
 
@@ -162,7 +148,7 @@ class Performance:
 
     def envelope(self, W):
         rows = []
-        for h in np.arange(0, 16001, 500.0):
+        for h in np.arange(0, 20001, 500.0):
             r = self.speed_range(h, W)
             if r is None:
                 break
@@ -172,12 +158,12 @@ class Performance:
                          "mach_max": r[1] / at.a, "vs_kt": self.v_stall(W, h) / KT})
         return rows
 
-    def climb(self, W):
+    def climb(self, W, setting="max"):
         rows, t, prev = [], 0.0, None
         ceil_abs = ceil_serv = None
         serv = 100 * FPM if self.p.type == "propeller" else 0.5
-        for h in np.arange(0, 16001, 250.0):
-            roc, v = self.roc_max(h, W)
+        for h in np.arange(0, 20001, 250.0):
+            roc, v = self.roc_max(h, W, setting)
             if prev is not None and roc > 0 and prev > 0:
                 t += 250.0 / (0.5 * (roc + prev))
             if ceil_serv is None and roc < serv:
@@ -207,7 +193,7 @@ class Performance:
         for _ in range(steps):
             mm = m - dm / 2
             D, _ = self.drag(V, h, mm)
-            ff = self.fuel_flow(D, V)
+            ff = self.fuel_flow(D, V, h)
             dt = dm / ff
             R += V * dt
             t += dt
@@ -242,7 +228,7 @@ class Performance:
         h = op.cruise_altitude_m
         W = m.mtow - 0.3 * m.max_fuel
         D, CL = self.drag(V, h, W)
-        ff = self.fuel_flow(D, V)
+        ff = self.fuel_flow(D, V, h)
         at = isa(h)
         return {"V_tas_kt": V / KT, "mach": V / at.a, "h_m": h, "mass_kg": W, "CL": CL,
                 "L_D": W * G0 / D, "drag_N": D, "thrust_available_N": self.thrust(V, h),
@@ -376,6 +362,7 @@ class Performance:
             "thrust_curves": self.thrust_curves(m.mtow, alts),
             "envelope": self.envelope(m.mtow),
             "climb": self.climb(m.mtow),
+            "climb_mil": self.climb(m.mtow, "mil") if self.p.type == "afterburning" else None,
             "cruise": self.cruise_point(),
             "payload_range": self.payload_range(),
             "endurance": self.endurance_best(),

@@ -1,4 +1,4 @@
-"""Диаграмма V-n (манёвренные + порывные перегрузки) по CS-23 / CS-25, формула Пратта."""
+"""Диаграмма V-n (манёвренные + порывные перегрузки) по CS-23 / CS-25 / MIL-A-8861, формула Пратта."""
 from __future__ import annotations
 
 import math
@@ -23,8 +23,11 @@ def vn_diagram(ac: Aircraft, aero, perf, h: float = 0.0) -> dict:
     op = ac.operations
     W = ac.mass.mtow
     nmax = perf.n_limit()
-    cs25 = op.certification == "CS-25"
-    nmin = -1.0 if cs25 else -0.4 * nmax
+    cs25 = op.certification in ("CS-25", "MIL")
+    if op.n_limit_neg < 0:
+        nmin = op.n_limit_neg
+    else:
+        nmin = -1.0 if op.certification == "CS-25" else -0.4 * nmax
     clmax = aero.clmax("clean")
     clmin = -0.8 * clmax * 0.6
     S = ac.wing.area

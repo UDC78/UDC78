@@ -114,9 +114,10 @@ def box_section(ac: Aircraft, chord, eta):
 
 # -------------------------------------------------------------- расчёт крыла
 
-def wing_fem(ac: Aircraft, aero, vn: dict) -> dict:
+def wing_structural_model(ac: Aircraft, aero, fuel: bool = True) -> dict:
+    """Сборка балочной МКЭ-модели полуконсоли: сечения, массы, матрицы K и M
+    (с инерционной связью изгиб–кручение от смещения ЦМ сечения и сосредоточенными массами)."""
     st = ac.structure
-    mat = st.material
     pf = aero.pf
     ne = int(st.n_elements)
     sweep_ea = pf.sweep(st.elastic_axis)
@@ -130,13 +131,61 @@ def wing_fem(ac: Aircraft, aero, vn: dict) -> dict:
     EIn = np.array([q["EI"] for q in sec])
     GJn = np.array([q["GJ"] for q in sec])
     mid = lambda a: 0.5 * (a[:-1] + a[1:])
-
     # распределение массы крыла ∝ хорде; топливо ∝ хорде² (объём кессона)
-    half_mass = st.wing_mass / 2
-    m_w = chord / np.trapezoid(chord, y) * half_mass               # кг/м по размаху
-    fuel_mask = eta <= st.fuel_span_fraction
-    c2 = np.where(fuel_mask, chord**2, 0.0)
+    m_w = chord / np.trapezoid(chord, y) * st.wing_mass / 2           # кг/м по размаху
+    c2 = np.where(eta <= st.fuel_span_fraction, chord**2, 0.0)
     m_f_full = c2 / max(np.trapezoid(c2, y), 1e-9) * (ac.mass.max_fuel / 2)
+    m_tot = m_w + (m_f_full if fuel else 0.0)
+    wts = np.zeros_like(y)
+    dy = np.diff(y)
+    wts[:-1] += dy / 2
+    wts[1:] += dy / 2
+    beam = BeamModel(s, mid(EIn), mid(GJn), mid(m_tot) / cosL, mid(m_tot * (0.25 * chord) ** 2) / cosL)
+    K, M = beam_matrices(beam)
+    d = st.cg_offset * chord
+    mi = m_tot * wts
+    for i in range(len(s)):
+        M[3 * i, 3 * i + 2] += -mi[i] * d[i]
+        M[3 * i + 2, 3 * i] += -mi[i] * d[i]
+        M[3 * i + 2, 3 * i + 2] += mi[i] * d[i] ** 2
+    for pm in st.point_masses:
+        k = int(np.argmin(np.abs(y - pm["y"])))
+        M[3 * k, 3 * k] += pm["mass"]
+    return {"s": s, "y": y, "eta": eta, "chord": chord, "sec": sec, "EIn": EIn, "GJn": GJn,
+            "m_w": m_w, "m_f_full": m_f_full, "wts": wts, "cosL": cosL, "Ls": Ls,
+            "sweep_ea": sweep_ea, "K": K, "M": M}
+
+
+def divergence_pressure(ac: Aircraft, wm: dict, a0: float = 2 * math.pi) -> float:
+    """Скоростной напор дивергенции, Па: K·x = q·Ka·x, эффективный угол α = φ·cosΛ − w'·sinΛ
+    (Hodges & Pierce). Для стреловидности назад изгиб разгружает крыло и q_D растёт."""
+    st = ac.structure
+    cosL, sinL = wm["cosL"], math.sin(wm["sweep_ea"])
+    n = len(wm["s"])
+    Ka = np.zeros((3 * n, 3 * n))
+    for i in range(n):
+        c_n = wm["chord"][i] * cosL
+        e = (st.elastic_axis - 0.25) * c_n
+        ds = wm["wts"][i] / cosL
+        f = c_n * a0 * ds
+        Ka[3 * i, 3 * i + 2] += f * cosL
+        Ka[3 * i, 3 * i + 1] += -f * sinL
+        Ka[3 * i + 2, 3 * i + 2] += e * f * cosL
+        Ka[3 * i + 2, 3 * i + 1] += -e * f * sinL
+    lam = np.linalg.eigvals(np.linalg.solve(wm["K"][3:, 3:], Ka[3:, 3:]))
+    pos = [l.real for l in lam if l.real > 1e-12 and abs(l.imag) < 1e-6 * max(abs(l.real), 1e-30)]
+    return 1 / max(pos) if pos else float("inf")
+
+
+def wing_fem(ac: Aircraft, aero, vn: dict) -> dict:
+    st = ac.structure
+    mat = st.material
+    pf = aero.pf
+    ne = int(st.n_elements)
+    wm = wing_structural_model(ac, aero)
+    s, y, chord, sec = wm["s"], wm["y"], wm["chord"], wm["sec"]
+    EIn, GJn, m_w, m_f_full, wts = wm["EIn"], wm["GJn"], wm["m_w"], wm["m_f_full"], wm["wts"]
+    sweep_ea, Ls, K, M = wm["sweep_ea"], wm["Ls"], wm["K"], wm["M"]
 
     # форма распределения подъёмной силы (VLM) при CL на VC
     vc = vn["speeds_kt"]["VC"] * KT
@@ -153,21 +202,11 @@ def wing_fem(ac: Aircraft, aero, vn: dict) -> dict:
     cm0 = solve_airfoil(ac.wing.airfoil, 0.0, 120).cm_c4
     e_arm = (st.elastic_axis - 0.25) * chord                       # АЦ впереди ЖО → кабрирующий
 
-    # трапециевидные «весовые» коэффициенты узлов по размаху
-    wts = np.zeros_like(y)
-    dy = np.diff(y)
-    wts[:-1] += dy / 2
-    wts[1:] += dy / 2
-
     mzfw = min(ac.mass.mtow, ac.mass.oew + ac.mass.max_payload)
     cases = {
         "MTOW, полные баки": (ac.mass.mtow, m_f_full),
         "MZFW, без топлива в крыле": (mzfw, np.zeros_like(y)),
     }
-    # конечно-элементная модель (с массой полного топлива для модального анализа)
-    beam = BeamModel(s, mid(EIn), mid(GJn), mid(m_w + m_f_full) / cosL,
-                     mid((m_w + m_f_full) * (0.25 * chord) ** 2) / cosL)
-    K, M = beam_matrices(beam)
 
     out_cases = []
     for name, (W, m_f) in cases.items():
@@ -225,16 +264,11 @@ def wing_fem(ac: Aircraft, aero, vn: dict) -> dict:
     f_b = next((m["freq_hz"] for m in modes if m["type"] == "изгиб"), float("nan"))
     f_t = next((m["freq_hz"] for m in modes if m["type"] == "кручение"), float("nan"))
 
-    # дивергенция (прямое крыло, теория полос; для стреловидности назад — консервативно)
-    a2d = 2 * math.pi
-    GJm, cm, em = float(np.mean(GJn)), float(np.mean(chord)), float(np.mean(e_arm))
-    if em > 0:
-        qD = math.pi**2 * GJm / (4 * em * cm * a2d * Ls**2)
-        vdiv = math.sqrt(2 * qD / RHO0)
-    else:
-        qD, vdiv = float("inf"), float("inf")
+    # дивергенция: МКЭ статической аэроупругости (теория полос, связь изгиб–кручение от стреловидности)
+    qD = divergence_pressure(ac, wm)
+    vdiv = math.sqrt(2 * qD / RHO0) if math.isfinite(qD) else float("inf")
     vd = vn["speeds_kt"]["VD"] * KT
-    req = 1.15 if ac.operations.certification == "CS-25" else 1.2
+    req = 1.2 if ac.operations.certification == "CS-23" else 1.15
 
     box_mass = 2 * mat.rho * np.trapezoid([q["area"] for q in sec], s)
     crit = min(out_cases, key=lambda c: c["min_ms_ultimate"])

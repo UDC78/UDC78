@@ -9,7 +9,11 @@ import numpy as np
 
 from . import __version__
 from .aerodynamics import Aerodynamics
-from .economics import operating_economics
+from .design import constraint_analysis, mission_analysis, weight_analysis
+from .dynamics import analyze_dynamics
+from .fatigue import fatigue_analysis
+from .flutter import flutter_analysis
+from .maneuver import analyze_maneuver
 from .loads import vn_diagram
 from .model import Aircraft
 from .panel2d import polar, solve_airfoil
@@ -37,13 +41,15 @@ def jsonable(o):
     return o
 
 
+ALL_MODULES = ["aero", "airfoil", "propulsion", "performance", "maneuver", "design", "stall",
+               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics"]
+
+
 def run_analysis(ac: Aircraft, modules=None) -> dict:
-    """modules — подмножество {'aero','airfoil','performance','stall','loads','structures',
-    'stability','economics'}; None — все."""
+    """modules — подмножество ALL_MODULES; None — все."""
     t0 = time.time()
     warnings = ac.validate()
-    mods = set(modules or ["aero", "airfoil", "performance", "stall", "loads", "structures",
-                           "stability", "economics"])
+    mods = set(modules or ALL_MODULES)
     aero = Aerodynamics(ac)
     op = ac.operations
     m_cr = op.cruise_mach if op.cruise_mach > 0 else op.cruise_tas_kt * 0.514444 / 330
@@ -75,22 +81,49 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
                           "cp_alpha4": {"x": cp_case.x.tolist(), "cp": cp_case.cp.tolist(),
                                         "upper": cp_case.upper.tolist(), **cp_case.to_dict()}}
     perf = Performance(ac, aero)
-    if "performance" in mods or "economics" in mods:
+    if "propulsion" in mods:
+        res["propulsion"] = _propulsion(ac, perf)
+    if "performance" in mods:
         res["performance"] = perf.run()
+    if "maneuver" in mods:
+        res["maneuver"] = analyze_maneuver(ac, perf)
     if "stall" in mods:
         res["stall"] = analyze_stall(ac, aero, perf)
     vn = vn_diagram(ac, aero, perf)
-    if "loads" in mods or "structures" in mods:
+    if "design" in mods:
+        res["design"] = {"constraint": constraint_analysis(ac, aero, perf),
+                         "mission": mission_analysis(ac, perf),
+                         "weights": weight_analysis(ac, aero, vn["n_ultimate"], perf)}
+    if mods & {"loads", "structures", "fatigue"}:
         res["loads"] = vn
-    if "structures" in mods:
-        res["structures"] = wing_fem(ac, aero, vn)
+    fem = None
+    if mods & {"structures", "fatigue"}:
+        fem = wing_fem(ac, aero, vn)
+        res["structures"] = fem
+    if "aeroelastic" in mods:
+        res["flutter"] = flutter_analysis(ac, aero, vn["speeds_kt"]["VD"])
+    if "fatigue" in mods:
+        res["fatigue"] = fatigue_analysis(ac, fem, vn)
+    stab = static_stability(ac, aero) if mods & {"stability", "dynamics"} else None
     if "stability" in mods:
-        res["stability"] = static_stability(ac, aero)
-    if "economics" in mods:
-        res["economics"] = operating_economics(ac, res["performance"])
+        res["stability"] = stab
+    if "dynamics" in mods:
+        res["dynamics"] = analyze_dynamics(ac, aero, stab)
     res["summary"] = _summary(res)
     res["meta"]["runtime_s"] = time.time() - t0
     return jsonable(res)
+
+
+def _propulsion(ac, perf) -> dict:
+    eng = perf.engine
+    ab = ac.propulsion.type == "afterburning"
+    alts = [0.0, 3000.0, 6000.0, 9000.0, 11000.0, 15000.0]
+    m_top = 2.0 if ab else (0.9 if ac.propulsion.type == "turbofan" else 0.6)
+    machs = [round(m, 2) for m in np.linspace(0.0, m_top, 11)]
+    settings = ["max", "mil"] if ab else ["max"]
+    return {"type": ac.propulsion.type, "n_engines": ac.propulsion.engines,
+            "static_thrust_sl_N": eng.static_thrust_sl(),
+            "decks": {st: eng.deck(machs, alts, st) for st in settings}}
 
 
 def _summary(r: dict) -> dict:
@@ -122,8 +155,51 @@ def _summary(r: dict) -> dict:
         s["f1 изгиб / кручение, Гц"] = f"{st['f_bending1_hz']:.2f} / {st['f_torsion1_hz']:.2f}"
     if "stability" in r:
         s["Запас устойчивости (зад. центр.), % САХ"] = 100 * r["stability"]["static_margin_aft"]
-    if "economics" in r:
-        e = r["economics"]
-        s[f"Стоимость лётного часа, {e['currency']}"] = e["total_cost_per_hour"]
-        s[f"Ставка чартера для окупаемости, {e['currency']}/ч"] = e["operator"]["required_rate_for_npv0"]
+    for key, fn in _SUMMARY_EXTRA:
+        if key in r:
+            try:
+                s.update(fn(r[key]))
+            except (KeyError, TypeError, ValueError, StopIteration):
+                pass
     return s
+def _sum_maneuver(m):
+    d = m["doghouse"]
+    out = {"Угл. скорость разворота: предельная / установившаяся, °/с":
+           f"{d['max_instantaneous_rate']['deg_s']:.1f} / "
+           f"{(d.get('max_sustained_rate') or {}).get('deg_s', 0):.1f}"}
+    if (m.get("rutowski") or {}).get("reachable"):
+        out["Мин. время набора (Рутовски), с"] = m["rutowski"]["time_s"]
+    return out
+
+
+def _sum_design(d):
+    ms = d["mission"]
+    kind = "Радиус действия" if ms["result_kind"] == "radius" else "Дальность (задача)"
+    return {f"{kind}, км": ms["result_km"],
+            "Масса пустого: оценка класса II, отклонение %": d["weights"]["difference_pct"],
+            "Требования (диаграмма ограничений)": "выполнены" if d["constraint"]["all_ok"] else "НЕ все выполнены"}
+
+
+def _sum_dynamics(dy):
+    worst = []
+    for c in dy["conditions"]:
+        lv = dict(c["levels"])
+        if "sas" in c:
+            lv["short_period"] = c["sas"]["level_short_period"]
+        if "yaw_damper" in c:
+            lv["dutch_roll"] = c["yaw_damper"]["level_dutch_roll"]
+        worst.append(max(lv.values()))
+    sas = [c["name"] for c in dy["conditions"] if "sas" in c or "yaw_damper" in c]
+    return {"Худший уровень управляемости (с САУ), MIL-F-8785C": max(worst),
+            "Нужна САУ/ЭДСУ на режимах": ", ".join(sas) if sas else "нет"}
+
+
+_SUMMARY_EXTRA = [
+    ("maneuver", _sum_maneuver),
+    ("design", _sum_design),
+    ("flutter", lambda f: {"V флаттера / требуется, kt EAS":
+                           f"{f['flutter_speed_eas_kt'] or float('inf'):.0f} / {f['required_eas_kt']:.0f}"}),
+    ("fatigue", lambda f: {"Безопасный ресурс, ч": f["safe_life_h"],
+                           "Интервал осмотров (рост трещины), ч": f["crack"]["inspection_interval_h"]}),
+    ("dynamics", _sum_dynamics),
+]

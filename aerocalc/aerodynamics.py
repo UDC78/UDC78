@@ -129,12 +129,49 @@ class Aerodynamics:
         w = self.ac.wing
         return w.korn_factor / c - w.thickness_ratio / c**2 - CL / (10 * c**3)
 
-    def cd_wave(self, CL: float, mach: float) -> float:
-        mcr = self.mach_dd(CL) - (0.1 / 80) ** (1 / 3)
-        return 20 * (mach - mcr) ** 4 if mach > mcr else 0.0
+    # ---------------------------------------------------- трансзвук / сверхзвук
+    def max_area(self) -> float:
+        f = self.ac.fuselage
+        if f.max_area > 0:
+            return f.max_area
+        a = math.pi * f.diameter**2 / 4
+        # крыло (толщина в корне) + гондолы
+        a += 0.5 * self.ac.wing.thickness_ratio * self.pf.cr * (self.ac.wing.span - f.diameter) * 0.15
+        n = self.ac.nacelles
+        if n.count:
+            a += n.count * math.pi * n.diameter**2 / 4
+        return a
 
-    def k_factor(self, config: str = "clean", ground_h: float | None = None) -> float:
+    def cd_wave_supersonic(self, mach: float) -> float:
+        """Волновое сопротивление при нулевой подъёмной силе (Raymer, через тело Сирса–Хаака)."""
+        f = self.ac.fuselage
+        A = self.max_area()
+        dq_sh = 9 * math.pi / 2 * (A / f.length) ** 2
+        M = max(mach, 1.2)
+        lam = math.degrees(self.sweep_le)
+        k = 1 - 0.386 * (M - 1.2) ** 0.57 * (1 - math.pi * lam**0.77 / 100)
+        return f.wave_drag_efficiency * k * dq_sh / self.S
+
+    def cd_wave(self, CL: float, mach: float) -> float:
+        """Волновое сопротивление: Корн (дозвук, зависит от CL) → сглаживание → сверхзвук."""
+        mcr = self.mach_dd(CL) - (0.1 / 80) ** (1 / 3)
+        korn = 20 * (mach - mcr) ** 4 if mach > mcr else 0.0
+        if mach >= 1.05:
+            return self.cd_wave_supersonic(mach)
+        cw12 = self.cd_wave_supersonic(1.2)
+        mcr0 = min(mcr, 0.98)
+        fair = cw12 * ((mach - mcr0) / (1.05 - mcr0)) ** 3 if mach > mcr0 else 0.0
+        return min(korn, fair) if mach < 0.95 else fair
+
+    def k_factor(self, config: str = "clean", ground_h: float | None = None, mach: float = 0.3) -> float:
         K = self.K
+        if mach > 0.9:
+            A = self.AR
+            Ms = max(mach, 1.2)
+            b = math.sqrt(Ms**2 - 1)
+            K_sup = A * (Ms**2 - 1) * math.cos(self.sweep_le) / (4 * A * b - 2)
+            K_sup = max(K_sup, self.K)
+            K = K_sup if mach >= 1.2 else self.K + (K_sup - self.K) * (mach - 0.9) / 0.3
         if config == "landing":
             K *= 1.05
         if ground_h is not None:
@@ -143,21 +180,42 @@ class Aerodynamics:
         return K
 
     def cd(self, CL, mach: float, h: float, config: str = "clean"):
-        cd = self.cd0(mach, h, config) + self.k_factor(config) * np.asarray(CL) ** 2
+        cd = self.cd0(mach, h, config) + self.k_factor(config, mach=mach) * np.asarray(CL) ** 2
         if mach > 0.4:
             cd = cd + np.vectorize(lambda c: self.cd_wave(c, mach))(CL)
         return cd
 
+    def h_ac(self, mach: float) -> float:
+        """Положение фокуса крыла, доли САХ: 0.25 на дозвуке → ~0.45 на сверхзвуке."""
+        if mach <= 0.85:
+            return 0.25
+        if mach >= 1.3:
+            return 0.45
+        return 0.25 + 0.20 * (mach - 0.85) / 0.45
+
     # ------------------------------------------------------------------ подъёмная сила
     def cl_alpha(self, mach: float = 0.2) -> float:
-        """CLα самолёта (крыло+фюзеляж) по DATCOM/Raymer, 1/рад."""
+        """CLα самолёта (крыло+фюзеляж), 1/рад: DATCOM на дозвуке, Аккерет с концевой
+        поправкой на сверхзвуке, линейная интерполяция в трансзвуке."""
         A = self.AR
-        b2 = max(1 - mach**2, 0.05)
-        eta = 0.95
-        base = 2 * math.pi * A / (2 + math.sqrt(4 + A**2 * b2 / eta**2
-                                                * (1 + math.tan(self.sweep_c2) ** 2 / b2)))
         F = min(1.07 * (1 + self.ac.fuselage.diameter / self.ac.wing.span) ** 2, 1.2)
-        return base * self.ac.wing.exposed_fraction * F
+        k = self.ac.wing.exposed_fraction * F
+
+        def sub(m):
+            b2 = max(1 - m**2, 0.05)
+            return 2 * math.pi * A / (2 + math.sqrt(4 + A**2 * b2 / 0.95**2
+                                                    * (1 + math.tan(self.sweep_c2) ** 2 / b2)))
+
+        def sup(m):
+            b = math.sqrt(m**2 - 1)
+            return 4 / b * max(1 - 1 / (2 * A * b), 0.3)
+
+        if mach <= 0.9:
+            return sub(mach) * k
+        if mach >= 1.2:
+            return min(sup(mach), sub(0.9)) * k
+        lo, hi = sub(0.9), min(sup(1.2), sub(0.9))
+        return (lo + (hi - lo) * (mach - 0.9) / 0.3) * k
 
     def clmax(self, config: str = "clean") -> float:
         w = self.ac.wing

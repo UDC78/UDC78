@@ -50,6 +50,8 @@ class Fuselage:
     length: float = 8.0
     diameter: float = 1.2
     tail_type: str = "conventional"    # conventional | T
+    max_area: float = 0.0              # м², макс. площадь поперечного сечения (0 — оценка)
+    wave_drag_efficiency: float = 2.0  # E_WD: 1 — тело Сирса–Хаака, ~1.8–2.2 истребители
 
 
 @dataclass
@@ -61,7 +63,7 @@ class Nacelles:
 
 @dataclass
 class Propulsion:
-    type: str = "propeller"            # turbofan | propeller
+    type: str = "propeller"            # turbofan | afterburning | propeller
     engines: int = 1
     thrust_static_N: float = 0.0       # на двигатель (ТРДД)
     tsfc_per_hour: float = 0.65        # 1/ч, крейсерский удельный расход (ТРДД)
@@ -72,6 +74,9 @@ class Propulsion:
     prop_diameter: float = 1.9
     bsfc_kg_per_kWh: float = 0.28
     reverse_thrust_fraction: float = 0.0
+    throttle_ratio: float = 1.07       # ТРДДФ: отношение θ0 перелома характеристики (Mattingly)
+    dry_fraction: float = 0.6          # ТРДДФ: тяга «максимал» / «полный форсаж» у земли
+    tsfc_scale: float = 1.0            # ТРДДФ: поправка к удельным расходам Mattingly
 
 
 @dataclass
@@ -88,7 +93,11 @@ class Mass:
 
 @dataclass
 class Operations:
-    certification: str = "CS-23"       # CS-23 | CS-25
+    certification: str = "CS-23"       # CS-23 | CS-25 | MIL
+    aircraft_class: str = "I"          # MIL-F-8785C: I лёгкий, II средний, III тяжёлый, IV манёвренный
+    n_limit_pos: float = 0.0           # 0 — по нормам; для MIL обязательно (напр. 9)
+    n_limit_neg: float = 0.0
+    combat_altitude_m: float = 0.0     # высота для анализа манёвренности (0 — 0.5·H крейс.)
     cruise_mach: float = 0.0           # если 0 — используется cruise_tas_kt
     cruise_tas_kt: float = 120.0
     cruise_altitude_m: float = 2500.0
@@ -133,39 +142,98 @@ class Structure:
     wing_mass: float = 110.0           # кг, всё крыло
     fuel_span_fraction: float = 0.6
     point_masses: list = field(default_factory=list)  # [{"y": м, "mass": кг}]
+    cg_offset: float = 0.05            # ЦМ сечения позади упругой оси, доля хорды (флаттер)
+    structural_damping: float = 0.03   # g конструкции для V-g
     safety_factor: float = 1.5
     n_elements: int = 30
 
 
 @dataclass
-class Economics:
-    currency: str = "USD"
-    fuel_price_per_kg: float = 2.2
-    aircraft_price: float = 450000.0
-    residual_value_fraction: float = 0.5
-    ownership_years: int = 10
-    annual_flight_hours: float = 300.0
-    average_stage_hours: float = 1.5
-    crew_cost_per_year: float = 0.0
-    maintenance_per_fh: float = 60.0
-    engine_reserve_per_fh: float = 25.0     # на двигатель
-    fees_per_flight: float = 40.0
-    insurance_rate: float = 0.015           # доля стоимости в год
-    hangar_per_year: float = 6000.0
-    training_per_year: float = 2000.0
-    management_per_year: float = 0.0
-    loan_fraction: float = 0.6
-    interest_rate: float = 0.07
-    discount_rate: float = 0.08
-    charter_rate_per_hour: float = 350.0
-    charter_hours_fraction: float = 0.5
-    load_factor: float = 0.6
+class Inertia:
+    """Моменты инерции, кг·м² (0 — оценка по безразмерным радиусам инерции Roskam)."""
+    Ixx: float = 0.0
+    Iyy: float = 0.0
+    Izz: float = 0.0
+    Ixz: float = 0.0
+
+
+@dataclass
+class Controls:
+    stabilator: bool = False           # цельноповоротный стабилизатор
+    elevator_tau: float = 0.45         # эффективность руля высоты dα/dδ
+    aileron_eta_in: float = 0.55       # начало элерона, доля полуразмаха
+    aileron_eta_out: float = 0.95
+    aileron_tau: float = 0.40
+    rudder_tau: float = 0.50
+    max_elevator_deg: float = 25.0
+    max_aileron_deg: float = 20.0
+    max_rudder_deg: float = 30.0
+
+
+@dataclass
+class Requirements:
+    """Требования для constraint-анализа (0 — не учитывать)."""
+    takeoff_ground_roll_m: float = 0.0
+    landing_ground_roll_m: float = 0.0
+    cruise_mach: float = 0.0
+    cruise_altitude_m: float = 0.0
+    turn_n: float = 0.0
+    turn_mach: float = 0.0
+    turn_altitude_m: float = 0.0
+    ps_ms: float = 0.0
+    ps_mach: float = 0.0
+    ps_altitude_m: float = 0.0
+    ceiling_m: float = 0.0
+    supercruise_mach: float = 0.0
+    supercruise_altitude_m: float = 0.0
+    combat_weight_fraction: float = 0.85
+
+
+@dataclass
+class Mission:
+    """Профиль полёта: список сегментов. Типы: warmup_takeoff, climb, cruise (distance_km | radius),
+    loiter (minutes), combat (minutes, mach, altitude_m, setting), drop (mass_kg), descent, landing,
+    reserve (minutes)."""
+    name: str = "Типовой полёт"
+    segments: list = field(default_factory=lambda: [
+        {"type": "warmup_takeoff"}, {"type": "climb"},
+        {"type": "cruise", "distance_km": "radius"}, {"type": "loiter", "minutes": 20},
+        {"type": "cruise", "distance_km": "radius"}, {"type": "descent"}, {"type": "landing"},
+        {"type": "reserve", "minutes": 30}])
+    payload_kg: float = -1.0           # −1 — максимальная коммерческая нагрузка
+
+
+@dataclass
+class Fatigue:
+    spectrum: str = "auto"             # fighter | transport | general | auto
+    design_life_hours: float = 8000.0
+    scatter_factor: float = 4.0
+    kt: float = 3.0                    # коэффициент концентрации напряжений в зоне отверстия
+    sn_sigma_f: float = 1466e6         # Басквин: σa = σf'·(2N)^b (гладкий образец)
+    sn_b: float = -0.143
+    paris_C: float = 5.0e-11           # м/цикл, ΔK в МПа·√м
+    paris_m: float = 3.2
+    K_IC: float = 29.0                 # МПа·√м
+    initial_flaw_mm: float = 1.27      # исходный дефект (JSSG-2006 / MIL-A-83444)
+    beta_geometry: float = 1.12
+
+
+@dataclass
+class Weights:
+    """Данные для весового анализа класса II (Raymer)."""
+    method: str = "auto"               # fighter | transport | general | auto
+    engine_dry_mass_kg: float = 0.0    # на двигатель (0 — оценка по тяге/мощности)
+    avionics_mass_kg: float = 50.0     # неустановленная масса оборудования
+    crew: int = 1
+    gear_length_m: float = 1.2
+    fuel_tanks: int = 3
+    variable_sweep: bool = False
 
 
 @dataclass
 class Meta:
     company: str = "AeroCalc Engineering"
-    client: str = ""
+    client: str = ""                   # заказчик / программа
     project: str = ""
     engineer: str = ""
     revision: str = "A"
@@ -186,7 +254,12 @@ class Aircraft:
     mass: Mass = field(default_factory=Mass)
     operations: Operations = field(default_factory=Operations)
     structure: Structure = field(default_factory=Structure)
-    economics: Economics = field(default_factory=Economics)
+    inertia: Inertia = field(default_factory=Inertia)
+    controls: Controls = field(default_factory=Controls)
+    requirements: Requirements = field(default_factory=Requirements)
+    mission: Mission = field(default_factory=Mission)
+    fatigue: Fatigue = field(default_factory=Fatigue)
+    weights: Weights = field(default_factory=Weights)
     meta: Meta = field(default_factory=Meta)
 
     # --- сериализация -------------------------------------------------
@@ -217,14 +290,16 @@ class Aircraft:
                 err.append(f"{name} должно быть > 0")
         if not 0.05 <= w.taper <= 1.0:
             err.append("wing.taper должно быть в диапазоне 0.05…1")
-        if p.type not in ("turbofan", "propeller"):
-            err.append("propulsion.type: turbofan | propeller")
-        if p.type == "turbofan" and p.thrust_static_N <= 0:
+        if p.type not in ("turbofan", "afterburning", "propeller"):
+            err.append("propulsion.type: turbofan | afterburning | propeller")
+        if p.type in ("turbofan", "afterburning") and p.thrust_static_N <= 0:
             err.append("propulsion.thrust_static_N должно быть > 0 для ТРДД")
         if p.type == "propeller" and p.power_kW <= 0:
             err.append("propulsion.power_kW должно быть > 0 для винтового самолёта")
-        if self.operations.certification not in ("CS-23", "CS-25"):
-            err.append("operations.certification: CS-23 | CS-25")
+        if self.operations.certification not in ("CS-23", "CS-25", "MIL"):
+            err.append("operations.certification: CS-23 | CS-25 | MIL")
+        if self.operations.certification == "MIL" and self.operations.n_limit_pos <= 0:
+            err.append("для MIL задайте operations.n_limit_pos")
         if err:
             raise ValueError("; ".join(err))
         if m.mlw > m.mtow:
@@ -234,7 +309,7 @@ class Aircraft:
         if m.oew + m.max_payload > m.mtow:
             warn.append("OEW + max payload > MTOW")
         ar = w.span ** 2 / w.area
-        if not 4 <= ar <= 15:
+        if not 1.5 <= ar <= 15:
             warn.append(f"Необычное удлинение крыла AR = {ar:.1f}")
         if self.operations.cruise_mach == 0 and self.operations.cruise_tas_kt <= 0:
             warn.append("Не задана крейсерская скорость")

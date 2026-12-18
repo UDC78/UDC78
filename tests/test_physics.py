@@ -70,3 +70,45 @@ def test_fem_cantilever_static_and_modes():
     ft = math.sqrt(GJ / I) / (4 * L)
     tors = [x for x in modes if x["type"] == "кручение"][0]
     assert tors["freq_hz"] == pytest.approx(ft, rel=2e-3)
+
+
+def test_theodorsen_limits():
+    from aerocalc.flutter import theodorsen
+    assert abs(theodorsen(1e-4) - 1) < 0.01
+    assert abs(theodorsen(50.0) - 0.5) < 0.01
+    c = theodorsen(0.2)                              # точно F = 0.7276, G = -0.1886; аппроксимация Джонса ±2 %
+    assert c.real == pytest.approx(0.7276, abs=0.02) and c.imag == pytest.approx(-0.1886, abs=0.01)
+
+
+def _fighter():
+    from pathlib import Path
+    from aerocalc.model import Aircraft
+    return Aircraft.load(Path(__file__).resolve().parent.parent / "examples" / "fighter.json")
+
+
+def test_afterburning_engine_deck():
+    from aerocalc.propulsion import Engine
+    ac = _fighter()
+    e = Engine(ac)
+    t0 = e.thrust(0.0, 0.0, "max")
+    assert t0 == pytest.approx(e.static_thrust_sl(), rel=1e-6)
+    assert e.thrust(0.0, 0.0, "mil") < t0
+    assert e.thrust(250.0, 11000.0, "max") < e.thrust(250.0, 0.0, "max")
+    assert e.tsfc(250.0, 0.0, "max") > e.tsfc(250.0, 0.0, "mil")
+
+
+def test_supersonic_drag_rise():
+    from aerocalc.aerodynamics import Aerodynamics
+    a = Aerodynamics(_fighter())
+    cd = [a.cd(0.2, m, 11000.0) for m in (0.6, 1.05, 1.6)]
+    assert cd[1] > 1.5 * cd[0]                       # волновой кризис
+    assert a.k_factor(mach=1.6) > a.k_factor(mach=0.6)   # рост индуктивного сопротивления на сверхзвуке
+    assert a.cl_alpha(1.6) < a.cl_alpha(0.9)
+
+
+def test_flying_quality_levels():
+    from aerocalc.dynamics import level_dutch, level_short_period
+    assert level_short_period(0.7, 1.0, "A") == 1
+    assert level_short_period(0.1, 1.0, "A") > 1
+    assert level_dutch(0.4, 2.0, "IV", "A") == 1
+    assert level_dutch(-0.05, 2.0, "IV", "A") > 2

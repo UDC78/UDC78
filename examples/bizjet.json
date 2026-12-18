@@ -83,7 +83,8 @@
     "reserve_fuel_fraction": 0.08,
     "climb_fuel_fraction": 0.03,
     "misc_drag_fraction": 0.06,
-    "stall_warning_margin": 1.07
+    "stall_warning_margin": 1.07,
+    "aircraft_class": "II"
   },
   "structure": {
     "material": {
@@ -98,43 +99,20 @@
     "front_spar": 0.15,
     "rear_spar": 0.65,
     "box_height_factor": 0.9,
-    "skin_t_root": 0.0032,
-    "skin_t_tip": 0.0016,
-    "web_t_root": 0.004,
-    "web_t_tip": 0.002,
+    "skin_t_root": 0.0026,
+    "skin_t_tip": 0.0013,
+    "web_t_root": 0.003,
+    "web_t_tip": 0.0015,
     "stringer_factor": 1.6,
-    "stringer_pitch": 0.13,
+    "stringer_pitch": 0.07,
     "elastic_axis": 0.4,
     "wing_mass": 1700,
     "fuel_span_fraction": 0.75,
     "point_masses": [],
     "safety_factor": 1.5,
     "n_elements": 30,
-    "spar_cap_area_root": 0.0008,
+    "spar_cap_area_root": 0.0003,
     "spar_cap_area_tip": 0.0001
-  },
-  "economics": {
-    "currency": "USD",
-    "fuel_price_per_kg": 1.0,
-    "aircraft_price": 20000000,
-    "residual_value_fraction": 0.45,
-    "ownership_years": 10,
-    "annual_flight_hours": 450,
-    "average_stage_hours": 1.8,
-    "crew_cost_per_year": 380000,
-    "maintenance_per_fh": 750,
-    "engine_reserve_per_fh": 320,
-    "fees_per_flight": 900,
-    "insurance_rate": 0.004,
-    "hangar_per_year": 70000,
-    "training_per_year": 60000,
-    "management_per_year": 150000,
-    "loan_fraction": 0.7,
-    "interest_rate": 0.06,
-    "discount_rate": 0.08,
-    "charter_rate_per_hour": 7500,
-    "charter_hours_fraction": 0.6,
-    "load_factor": 0.55
   },
   "meta": {
     "company": "AeroCalc Engineering",
@@ -143,5 +121,61 @@
     "engineer": "Инженер-расчётчик",
     "revision": "A",
     "notes": "Демонстрационные данные"
+  },
+  "requirements": {
+    "takeoff_ground_roll_m": 800,
+    "landing_ground_roll_m": 700,
+    "cruise_mach": 0.78,
+    "cruise_altitude_m": 12500,
+    "ceiling_m": 13700,
+    "combat_weight_fraction": 0.9
+  },
+  "mission": {
+    "name": "Максимальная дальность с 6 пассажирами",
+    "payload_kg": 600,
+    "segments": [
+      {
+        "type": "warmup_takeoff"
+      },
+      {
+        "type": "climb"
+      },
+      {
+        "type": "cruise",
+        "distance_km": "range"
+      },
+      {
+        "type": "descent"
+      },
+      {
+        "type": "landing"
+      },
+      {
+        "type": "reserve",
+        "minutes": 45
+      }
+    ]
+  },
+  "fatigue": {
+    "spectrum": "transport",
+    "design_life_hours": 30000,
+    "scatter_factor": 3.0,
+    "kt": 3.0
+  },
+  "weights": {
+    "method": "transport",
+    "engine_dry_mass_kg": 800,
+    "avionics_mass_kg": 400,
+    "crew": 2,
+    "gear_length_m": 1.3,
+    "fuel_tanks": 3
+  },
+  "controls": {
+    "stabilator": false,
+    "elevator_tau": 0.45,
+    "aileron_eta_in": 0.6,
+    "aileron_eta_out": 0.95,
+    "aileron_tau": 0.4,
+    "rudder_tau": 0.5
   }
 }

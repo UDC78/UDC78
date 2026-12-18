@@ -7,6 +7,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+SEG_RU = {"warmup_takeoff": "прогрев, взлёт", "climb": "набор высоты", "cruise": "крейсерский полёт",
+          "loiter": "барражирование", "combat": "воздушный бой", "drop": "сброс нагрузки",
+          "descent": "снижение", "landing": "посадка", "reserve": "резерв"}
 C = ["#2a6fdb", "#e8743b", "#19a979", "#945ecf", "#ed4a7b", "#13a4b4", "#6c8893"]
 CFG_RU = {"clean": "крейсерская", "takeoff": "взлётная", "landing": "посадочная"}
 
@@ -201,28 +204,234 @@ def modes(r):
     return fig
 
 
-def economics(r):
-    e = r["economics"]
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 3.8))
-    sh = e["sensitivity_hours"]
-    ax1.plot([s["annual_hours"] for s in sh], [s["cost_per_hour"] for s in sh], "-o")
-    ax1.set_xlabel("Налёт, ч/год")
-    ax1.set_ylabel(f"Стоимость часа, {e['currency']}")
-    ax1.set_title("Стоимость лётного часа", loc="left", fontsize=10, fontweight="bold")
-    fl = np.cumsum(e["operator"]["cash_flows"])
-    fo = np.cumsum(e["charter"]["cash_flows"])
-    ax2.plot(range(len(fl)), fl / 1e6, "-o", label="чартерный оператор")
-    ax2.plot(range(len(fo)), fo / 1e6, "-s", label="владелец + чартер")
-    ax2.axhline(0, color="#999", lw=0.8)
-    ax2.set_xlabel("Год")
-    ax2.set_ylabel(f"Накопл. денежный поток, млн {e['currency']}")
-    ax2.set_title("Денежные потоки", loc="left", fontsize=10, fontweight="bold")
-    ax2.legend(fontsize=7)
+def engine_deck(r):
+    pr = r["propulsion"]
+    fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.8))
+    for ls, (st, rows) in zip(("-", "--"), pr["decks"].items()):
+        alts = sorted({x["h_m"] for x in rows})
+        for i, h in enumerate(alts):
+            rr = [x for x in rows if x["h_m"] == h]
+            m = [x["mach"] for x in rr]
+            axs[0].plot(m, [x["thrust_N"] / 1e3 for x in rr], ls, color=C[i % len(C)],
+                        label=f"{h / 1000:.0f} км" if st == "max" else None)
+            if rr[0]["tsfc"] is not None:
+                axs[1].plot(m, [x["tsfc"] for x in rr], ls, color=C[i % len(C)])
+    axs[0].set_title("Тяга силовой установки, кН", loc="left", fontsize=9)
+    axs[1].set_title("Удельный расход, кг/(даН·ч)" if pr["type"] != "propeller" else "—", loc="left", fontsize=9)
+    for a in axs:
+        a.set_xlabel("M")
+    axs[0].legend(fontsize=7, title="— форсаж, -- макс. бесфорс." if len(pr["decks"]) > 1 else None,
+                  title_fontsize=7)
     fig.tight_layout()
+    return fig
+
+
+def ps_map(r):
+    mv = r["maneuver"]
+    fig, ax = _fig(f"Энергетическая манёвренность: Ps, м/с (n = 1, масса {mv['mass_kg']:.0f} кг)")
+    pm = mv["ps_map_1g"]
+    M, H = np.meshgrid(pm["mach"], np.array(pm["h_m"]) / 1000)
+    P = np.array(pm["ps"], dtype=float)
+    lv = [0, 25, 50, 100, 150, 200, 250, 300]
+    cs = ax.contour(M, H, P, levels=lv, cmap="viridis")
+    ax.clabel(cs, fontsize=7, fmt="%d")
+    if "ps_map_ng" in mv:
+        pn = mv["ps_map_ng"]
+        Mn, Hn = np.meshgrid(pn["mach"], np.array(pn["h_m"]) / 1000)
+        cs2 = ax.contour(Mn, Hn, np.array(pn["ps"], dtype=float), levels=[0], colors=[C[4]], linestyles="--")
+        ax.clabel(cs2, fontsize=7, fmt=f"Ps=0 при n={pn['n']:.0f}")
+    ru = mv.get("rutowski") or {}
+    if ru.get("path"):
+        ax.plot([p_["mach"] for p_ in ru["path"]], [p_["h_m"] / 1000 for p_ in ru["path"]], color=C[1], lw=2,
+                label="траектория мин. времени набора (Рутовски)")
+        ax.legend(fontsize=7, loc="upper left")
+    ax.set_xlabel("M")
+    ax.set_ylabel("H, км")
+    return fig
+
+
+def doghouse(r):
+    mv = r["maneuver"]
+    d = mv["doghouse"]
+    fig, ax = _fig(f"Диаграмма манёвренности (doghouse), H = {d['h_m']:.0f} м")
+    M = np.array(d["mach"])
+    ng = np.array(d["n_grid"])
+    MM, NN = np.meshgrid(M, ng)
+    R = np.array(d["rate_grid"], dtype=float)
+    PS = np.array(d["ps_grid"], dtype=float)
+    cs = ax.contour(MM, np.where(np.isnan(R), np.nan, R), PS, levels=[-200, -100, -50, 0, 50, 100, 150],
+                    cmap="coolwarm_r", linewidths=0.8)
+    ax.clabel(cs, fontsize=6, fmt="Ps=%d")
+    ax.plot(M, d["instantaneous_rate_deg_s"], color=C[0], lw=2, label="предельная (CLmax / n_max)")
+    ax.plot(M, d["sustained_rate_deg_s"], color=C[2], lw=2, label="установившаяся (Ps = 0), форсаж")
+    if "doghouse_mil" in mv:
+        ax.plot(M, mv["doghouse_mil"]["sustained_rate_deg_s"], color=C[2], ls="--", label="установившаяся, бесфорс.")
+    ax.axvline(d["corner_mach"], color="#999", lw=0.7)
+    ax.text(d["corner_mach"], 1, f" угловая {d['corner_speed_kt']:.0f} kt", fontsize=7, color="#666")
+    ax.set_xlabel("M")
+    ax.set_ylabel("Угловая скорость разворота, °/с")
+    ax.set_ylim(0, max(np.nanmax(np.array(d["instantaneous_rate_deg_s"], dtype=float)) * 1.15, 5))
+    ax.legend(fontsize=7)
+    return fig
+
+
+def constraint(r):
+    c = r["design"]["constraint"]
+    fig, ax = _fig("Диаграмма ограничений (T/W – W/S)")
+    ws = np.array(c["ws_Nm2"])
+    for i, cv in enumerate(c["curves"]):
+        if cv["kind"] == "tw":
+            ax.plot(ws, cv["tw"], color=C[i % len(C)], label=cv["name"])
+        else:
+            ax.axvline(cv["ws_max"], color=C[i % len(C)], ls="--", label=cv["name"])
+    ax.fill_between(ws, 0, c["envelope_tw"], color="#c62828", alpha=0.06)
+    dp, op = c["design_point"], c["optimum"]
+    ax.plot(dp["ws"], dp["tw"], "k*", ms=12, label="проект")
+    if op:
+        ax.plot(op["ws"], op["tw"], "o", mfc="none", mec="k", label="мин. T/W")
+    ax.set_xlabel("W/S, Н/м²")
+    ax.set_ylabel("T/W (на взлёте)")
+    ax.set_ylim(0, max(1.6 * dp["tw"], 0.3))
+    ax.legend(fontsize=6, loc="upper left")
+    return fig
+
+
+def mission(r):
+    ms = r["design"]["mission"]
+    fig, ax = _fig(f"Профиль задачи «{ms['name']}»: расход топлива по этапам")
+    seg = ms["segments"]
+    ax.barh(range(len(seg)), [x["fuel_kg"] for x in seg], color=C[0])
+    ax.set_yticks(range(len(seg)), [f"{i + 1}. {SEG_RU.get(x['segment'], x['segment'])}"
+                                    for i, x in enumerate(seg)], fontsize=7)
+    ax.invert_yaxis()
+    ax.set_xlabel("Топливо, кг")
+    return fig
+
+
+def weights(r):
+    w = r["design"]["weights"]
+    comp = sorted(w["components_kg"].items(), key=lambda kv: -kv[1])
+    fig, ax = _fig(f"Массовая сводка (Raymer, класс II, {w['method']})")
+    ax.barh(range(len(comp)), [v for _, v in comp], color=C[2])
+    from .report import RU  # отложенный импорт: report импортирует plots
+    ax.set_yticks(range(len(comp)), [RU.get(k, k) for k, _ in comp], fontsize=7)
+    ax.invert_yaxis()
+    ax.set_xlabel("кг")
+    return fig
+
+
+def flutter_vg(r):
+    fl = r["flutter"]
+    keys = list(fl["cases"].keys())
+    fig, axs = plt.subplots(2, len(keys), figsize=(7.2, 5.2), squeeze=False)
+    fmax = 1.5 * max(fl["modal_freqs_hz"])
+    for j, k in enumerate(keys):
+        for i, cv in enumerate(fl["cases"][k]["curves"]):
+            v = np.array(cv["V_eas_kt"], dtype=float)
+            g = np.array(cv["g"], dtype=float)
+            f = np.array(cv["f_hz"], dtype=float)
+            jump = np.r_[False, np.abs(np.diff(g)) > 0.1]      # разрывы при смене ветвей k-метода
+            g[jump | (g < -0.6)] = np.nan
+            f[jump | (f > fmax)] = np.nan
+            axs[0, j].plot(v, g, color=C[i % len(C)], label=f"тон {cv['mode']}")
+            axs[1, j].plot(v, f, color=C[i % len(C)])
+        axs[0, j].axhline(0, color="#999", lw=0.7)
+        axs[0, j].axhline(fl["structural_damping"], color="red", lw=0.7, ls=":")
+        axs[0, j].axvline(fl["required_eas_kt"], color="red", lw=0.7, ls="--")
+        axs[0, j].set_ylim(-0.5, 0.2)
+        axs[0, j].set_title(f"V-g, {k}", loc="left", fontsize=9)
+        axs[1, j].set_title("V-f, Гц", loc="left", fontsize=9)
+        axs[1, j].set_xlabel("V EAS, kt", fontsize=8)
+        top = 1.6 * fl["required_eas_kt"]
+        axs[0, j].set_xlim(0, top)
+        axs[1, j].set_xlim(0, top)
+        axs[1, j].set_ylim(0, fmax)
+    axs[0, 0].legend(fontsize=6)
+    fig.tight_layout()
+    return fig
+
+
+def crack(r):
+    cr = r["fatigue"]["crack"]
+    fig, ax = _fig("Рост трещины (закон Пэриса), нижняя панель крыла у корня")
+    ax.plot([x["hours"] for x in cr["curve"]], [x["a_mm"] for x in cr["curve"]], color=C[4])
+    ax.axhline(cr["a_crit_mm"], color="red", ls="--", lw=0.8, label="критическая длина")
+    ax.axvline(cr["inspection_interval_h"], color="#999", ls=":", label="интервал осмотров")
+    ax.set_xlabel("Налёт, ч")
+    ax.set_ylabel("Длина трещины, мм")
+    ax.legend(fontsize=7)
+    return fig
+
+
+def dyn_responses(r):
+    conds = r["dynamics"]["conditions"]
+    fig, axs = plt.subplots(len(conds), 2, figsize=(7.2, 2.3 * len(conds)), squeeze=False)
+    for i, c in enumerate(conds):
+        rs = c["responses"]
+        o = rs["elevator_open"]
+        axs[i, 0].plot(o["t"], o["alpha_deg"], color=C[0], label="α, без САУ")
+        if "elevator_sas" in rs:
+            sa = rs["elevator_sas"]
+            axs[i, 0].plot(sa["t"], sa["alpha_deg"], color=C[2], label="α, с САУ")
+        axs[i, 0].plot(o["t"], o["q_deg_s"], color=C[1], ls=":", label="q, без САУ")
+        axs[i, 0].set_title(f"{c['name']}: ступенька δв = −1°", loc="left", fontsize=8)
+        lo = max(-25, np.nanmin(np.array(o["alpha_deg"] + o["q_deg_s"], dtype=float)))
+        hi = min(25, np.nanmax(np.array(o["alpha_deg"] + o["q_deg_s"], dtype=float)))
+        axs[i, 0].set_ylim(lo - 0.5, hi + 0.5)
+        a = rs["aileron"]
+        axs[i, 1].plot(a["t"], a["p_deg_s"], color=C[3], label="p, °/с")
+        axs[i, 1].plot(a["t"], a["phi_deg"], color=C[5], label="γ, °")
+        rd = rs["rudder"]
+        axs[i, 1].plot(rd["t"], rd["beta_deg"], color=C[4], ls="--", label="β (импульс руля напр.)")
+        axs[i, 1].set_title("импульс элеронов / руля направления 5°, 1 с", loc="left", fontsize=8)
+        if i == 0:
+            axs[i, 0].legend(fontsize=6)
+            axs[i, 1].legend(fontsize=6)
+    for a_ in axs[-1]:
+        a_.set_xlabel("t, с", fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def roots(r):
+    conds = r["dynamics"]["conditions"]
+    fig, ax = _fig("Корни характеристического уравнения (о — без САУ, × — с САУ/демпфером)")
+    for i, c in enumerate(conds):
+        ev = np.array(c["longitudinal"]["eigenvalues"] + c["lateral"]["eigenvalues"], dtype=float)
+        ax.plot(ev[:, 0], ev[:, 1], "o", mfc="none", color=C[i], label=c["name"])
+        cl = []
+        if "sas" in c:
+            cl += c["sas"]["closed_loop"]["eigenvalues"]
+        if "yaw_damper" in c:
+            cl += c["yaw_damper"]["closed_loop"]["eigenvalues"]
+        if cl:
+            cl = np.array(cl, dtype=float)
+            ax.plot(cl[:, 0], cl[:, 1], "x", color=C[i])
+    ax.axvline(0, color="red", lw=0.7)
+    ax.set_xlabel("Re, 1/с")
+    ax.set_ylabel("Im, рад/с")
+    ax.legend(fontsize=7)
+    return fig
+
+
+def departure(r):
+    conds = r["dynamics"]["conditions"]
+    dp = conds[0]["departure"]
+    fig, ax = _fig("Критерии сваливания в штопор (Weissman / Bihrle)")
+    a = [x["alpha_deg"] for x in dp["rows"]]
+    ax.plot(a, [x["Cnb_dyn"] for x in dp["rows"]], label="Cnβ,дин")
+    ax.plot(a, [x["LCDP"] for x in dp["rows"]], label="LCDP")
+    ax.axhline(0, color="red", lw=0.8)
+    ax.axvline(dp["alpha_stall_deg"], color="#999", ls=":", label="α сваливания")
+    ax.set_xlabel("α, °")
+    ax.set_ylabel("1/рад")
+    ax.legend(fontsize=7)
     return fig
 
 
 ALL = [("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
        ("stall", spanwise_stall), ("performance", thrust_curves), ("performance", envelope),
        ("performance", climb), ("performance", payload_range), ("loads", vn),
-       ("structures", wing_structure), ("structures", modes), ("economics", economics)]
+       ("structures", wing_structure), ("structures", modes), ("propulsion", engine_deck), ("maneuver", ps_map), ("maneuver", doghouse),
+       ("design", constraint), ("design", mission), ("design", weights), ("flutter", flutter_vg),
+       ("fatigue", crack), ("dynamics", roots), ("dynamics", dyn_responses), ("dynamics", departure)]
