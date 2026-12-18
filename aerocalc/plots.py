@@ -520,6 +520,75 @@ def tail_study(r):
     return fig
 
 
+def prop_sizing(r):
+    ps = r["prop_sizing"]
+    rows = ps["rows"]
+    D = np.array([x["diameter_m"] for x in rows])
+    fig, axs = plt.subplots(2, 2, figsize=(9.6, 6.4))
+    fig.suptitle(f"Подбор диаметра винта ({ps['rpm']:.0f} об/мин): серое — ограничения не выполнены",
+                 x=0.01, ha="left", fontsize=10, fontweight="bold")
+    bad = [not x["ok"] for x in rows]
+
+    def mark(ax):
+        for i, b in enumerate(bad):
+            if b:
+                lo = D[i] - (D[1] - D[0]) / 2
+                ax.axvspan(lo, lo + (D[1] - D[0]), color="#999", alpha=0.18, lw=0)
+        ax.axvline(ps["current"]["diameter_m"], color="#555", ls=":", lw=1, label="текущий")
+        if ps.get("recommended_m"):
+            ax.axvline(ps["recommended_m"], color=C[2], ls="--", lw=1.2, label="рекомендуемый")
+        ax.set_xlabel("Диаметр винта, м")
+
+    ax = axs[0, 0]
+    ax.plot(D, [x["static_thrust_N"] for x in rows], label="Тяга на месте, Н")
+    ax.set_ylabel("Тяга на месте, Н")
+    ax2 = ax.twinx()
+    ax2.plot(D, [x["roc_ms"] for x in rows], color=C[1], label="Vy у земли, м/с")
+    ax2.set_ylabel("Vy, м/с", color=C[1])
+    ax2.grid(False)
+    mark(ax)
+    ax.legend(fontsize=7, loc="upper left")
+    ax2.legend(fontsize=7, loc="lower right")
+    ax = axs[0, 1]
+    ax.plot(D, [x["eta_cruise"] for x in rows], label="КПД винта в крейсере")
+    ax.set_ylabel("КПД")
+    ax2 = ax.twinx()
+    ax2.plot(D, [np.nan if x["fuel_cruise_kg_h"] is None else x["fuel_cruise_kg_h"] for x in rows],
+             color=C[1], label="Расход в крейсере, кг/ч")
+    ax2.set_ylabel("кг/ч", color=C[1])
+    ax2.grid(False)
+    mark(ax)
+    ax.legend(fontsize=7, loc="upper left")
+    ax2.legend(fontsize=7, loc="lower right")
+    ax = axs[1, 0]
+    ax.plot(D, [x["tip_mach_static"] for x in rows], label="Mконца на месте")
+    ax.plot(D, [x["tip_mach_cruise"] for x in rows], label="Mконца в крейсере")
+    ax.axhline(0.85, color="red", lw=0.8, ls="--")
+    ax.set_ylabel("Число Маха конца лопасти")
+    mark(ax)
+    ax.legend(fontsize=7)
+    ax = axs[1, 1]
+    plotted = False
+    for key, lab, req in (("ground_clearance_m", "до земли", "ground_required_m"),
+                          ("plume_clearance_m", "до струи ускорителя", "pyro_required_m"),
+                          ("booster_body_clearance_m", "до корпуса ускорителя", "pyro_required_m"),
+                          ("rail_clearance_m", "до направляющей", "pyro_required_m")):
+        v = [np.nan if x.get(key) is None else x[key] for x in rows]
+        if not np.all(np.isnan(v)):
+            ax.plot(D, v, label=f"Зазор {lab}")
+            plotted = True
+    reqs = {x.get("ground_required_m") for x in rows} | {x.get("pyro_required_m") for x in rows}
+    for q in reqs - {None}:
+        ax.axhline(q, color="red", lw=0.8, ls="--")
+    ax.set_ylabel("Зазор винта, м")
+    if not plotted:
+        ax.text(0.5, 0.5, "нет данных шасси / пиростарта", transform=ax.transAxes, ha="center")
+    mark(ax)
+    ax.legend(fontsize=7)
+    fig.tight_layout()
+    return fig
+
+
 def launch_history(r):
     n = r["launch"]["nominal"]
     h = n["history"]
@@ -588,5 +657,5 @@ ALL = [("flow", airfoil_flow), ("flow", pressure_map), ("flow", spanwise_load), 
        ("structures", wing_structure), ("structures", modes), ("propulsion", engine_deck), ("maneuver", ps_map), ("maneuver", doghouse),
        ("design", constraint), ("design", mission), ("design", weights), ("flutter", flutter_vg),
        ("fatigue", crack), ("dynamics", roots), ("dynamics", dyn_responses), ("dynamics", departure),
-       ("tail", tail_study), ("launch", launch_history), ("launch", launch_trajectory),
+       ("tail", tail_study), ("prop_sizing", prop_sizing), ("launch", launch_history), ("launch", launch_trajectory),
        ("launch", launch_sensitivity)]

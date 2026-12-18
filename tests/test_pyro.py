@@ -282,9 +282,13 @@ def test_piston_engine_model():
     e = cfg.engine
     m = EngineModel(cfg, 1.225, 0.0)
     A = math.pi * e.prop_diameter_m ** 2 / 4
-    # статическая тяга идеального винта: T = (FM·P)^(2/3)·(2ρA)^(1/3)
-    assert m.T_static == pytest.approx((e.figure_of_merit * e.power_kW * 1e3) ** (2 / 3) * (2 * 1.225 * A) ** (1 / 3),
-                                       rel=1e-3)
+    # статическая тяга: T = (FM·P − Pпроф)^(2/3)·(2ρA)^(1/3), Pпроф — профильная мощность лопастей
+    from aerocalc.propulsion import blade_losses
+    _, P_pr = blade_losses(0.0, 1.225, e.prop_diameter_m, e.rpm, e.prop_blades, 340.29,
+                           e.prop_chord_ratio, e.prop_cd0)
+    assert 0 < P_pr < 0.05 * e.power_kW * 1e3
+    assert m.T_static == pytest.approx((e.figure_of_merit * e.power_kW * 1e3 - P_pr) ** (2 / 3)
+                                       * (2 * 1.225 * A) ** (1 / 3), rel=1e-3)
     assert m.thrust(40) < m.thrust(20) < m.T_static
     assert m.thrust(60) * 60 < e.prop_efficiency * e.power_kW * 1e3       # КПД не выше заданного
     # высота: Гагг–Феррар; наддув сохраняет мощность до высоты границы

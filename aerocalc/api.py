@@ -7,6 +7,7 @@
   POST /api/flow[?alpha=4&alpha=8]        — тело: JSON самолёта → 3D-просмотр обтекания (HTML)
   POST /api/launch                        — тело: JSON самолёта → расчёт пиростарта и оперения
   POST /api/pyro[?format=html&quick=1]    — тело: исходные данные пиростарта → расчёт/отчёт
+  POST /api/prop-size[?d_min=0.6&d_max=1.0&n=15&rpm=5000&goal=climb] — тело: JSON самолёта → подбор диаметра винта
   POST /api/model-info?format=stl&units=mm — тело: 3D-модель (base64 в поле data) → характеристики
   3D-модели в блоке components передаются только в поле data (base64), пути к файлам запрещены.
   GET  /api/projects                      — список проектов
@@ -115,6 +116,17 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("format", [""])[0] == "html":
                     return self._send(200, build_pyro_html(res), "text/html; charset=utf-8")
                 return self._send(200, res)
+            if method == "POST" and parts == ["api", "prop-size"]:
+                from .analysis import jsonable
+                from .propsize import prop_sweep
+                ac = _aircraft_from_body(self._body())
+
+                def num(k, cast=float):
+                    v = q.get(k, [""])[0]
+                    return cast(v) if v else None
+                res = prop_sweep(ac, d_min=num("d_min"), d_max=num("d_max"), n=min(num("n", int) or 15, 60),
+                                 rpm=num("rpm"), goal=q.get("goal", ["climb"])[0])
+                return self._send(200, jsonable(res))
             if method == "POST" and parts == ["api", "model-info"]:
                 from .mesh import load_mesh_base64
                 b = self._body()

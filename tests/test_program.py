@@ -405,12 +405,17 @@ def test_viewer_design_editor(tmp_path):
 def test_piston_propeller_model():
     import math
     from aerocalc.atmosphere import isa
-    from aerocalc.propulsion import Engine
+    from aerocalc.propulsion import Engine, blade_losses
     ac = Aircraft.load(EX / "light_aircraft.json")
     p = ac.propulsion
     e = Engine(ac)
     A = math.pi * p.prop_diameter ** 2 / 4
-    T0 = (p.figure_of_merit * p.power_kW * 1e3) ** (2 / 3) * (2 * 1.225 * A) ** (1 / 3)
+    k_m, P_pr = blade_losses(0.0, 1.225, p.prop_diameter, p.prop_rpm, p.prop_blades, isa(0).a)
+    Om, R = p.prop_rpm * math.pi / 30, p.prop_diameter / 2
+    assert k_m == 1.0 and P_pr == pytest.approx(               # профильная мощность лопастей на месте
+        p.prop_blades * 0.5 * 1.225 * p.prop_cd0 * p.prop_chord_ratio * p.prop_diameter * Om ** 3
+        * (R ** 4 - (0.2 * R) ** 4) / 4)
+    T0 = (p.figure_of_merit * p.power_kW * 1e3 - P_pr) ** (2 / 3) * (2 * 1.225 * A) ** (1 / 3)
     assert e.thrust(0, 0) == pytest.approx(T0, rel=2e-3)
     sig = isa(3000).rho / 1.225
     assert e.shaft_power(3000) == pytest.approx(p.power_kW * 1e3 * (1.132 * sig - 0.132), rel=1e-3)
@@ -418,9 +423,11 @@ def test_piston_propeller_model():
     assert e.shaft_power(3000) == pytest.approx(p.power_kW * 1e3)
     p.supercharged, p.engine_kind = False, "turboprop"
     assert e.shaft_power(3000) == pytest.approx(p.power_kW * 1e3 * sig ** 0.7, rel=1e-3)
-    # КПД на частичном режиме выше, чем на полном, и не выше заданного
+    # частичный режим согласован с полным; на малой тяге КПД падает (профильные потери при тех же оборотах)
     V = 60.0
-    assert e.prop_eta(V, 0, 300.0) > e.prop_eta(V, 0) and e.prop_eta(V, 0, 300.0) < p.prop_efficiency
+    Tf = e.thrust(V, 0)
+    assert e.prop_eta(V, 0, Tf) == pytest.approx(e.prop_eta(V, 0), rel=1e-3)
+    assert e.prop_eta(V, 0, 0.3 * Tf) < e.prop_eta(V, 0, 0.9 * Tf) < p.prop_efficiency
 
 
 def test_power_effects_tractor_vs_pusher():
@@ -471,3 +478,50 @@ def test_full_analysis_datasheet_and_pyro(uav, tmp_path):
     from aerocalc.report import write_csv_tables
     files = write_csv_tables(uav, tmp_path)
     assert any(f.endswith("datasheet.csv") for f in files)
+
+
+# ---------------------------------------------------------------- подбор диаметра винта
+
+def test_prop_sizing_optimum_and_limits(tmp_path):
+    from aerocalc.cli import main
+    from aerocalc.propsize import prop_sweep
+    ac = Aircraft.load(EX / "light_aircraft.json")
+    r = prop_sweep(ac, n=15)
+    D = [x["diameter_m"] for x in r["rows"]]
+    roc = [x["roc_ms"] for x in r["rows"]]
+    i = roc.index(max(roc))
+    assert 0 < i < len(D) - 1                                     # внутренний оптимум (профильные и волновые потери)
+    assert r["recommended_m"] == r["optima"]["climb"]["diameter_m"]
+    lo, hi = r["feasible_range_m"]
+    big = [x for x in r["rows"] if x["diameter_m"] > hi]
+    assert big and all(not x["ok"] for x in big)
+    assert any("Mконца" in s for x in big for s in x["limits"])   # большой винт упирается в Mконца и зазор
+    assert any("Зазор винта до земли" in s for x in big for s in x["limits"])
+    # другие обороты (редуктор): меньше Mконца — допустим больший диаметр
+    r2 = prop_sweep(ac, n=15, rpm=2200)
+    assert r2["feasible_range_m"][1] >= hi
+    # пиростарт: зазор винта до струи ускорителя входит в ограничения
+    u = Aircraft.load(EX / "uav_twin_boom.json")
+    ru = prop_sweep(u, n=9, goal="static")
+    assert any(x.get("plume_clearance_m") is not None for x in ru["rows"])
+    assert ru["recommended_m"] == max(x["diameter_m"] for x in ru["rows"] if x["ok"])
+    # командная строка: --apply записывает рекомендуемый диаметр
+    out = tmp_path / "light_d.json"
+    assert main(["prop-size", str(EX / "light_aircraft.json"), "--goal", "cruise", "--apply", "-o", str(out)]) == 0
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert d["propulsion"]["prop_diameter"] == pytest.approx(prop_sweep(ac, goal="cruise")["recommended_m"], abs=1e-3)
+
+
+def test_prop_sizing_in_report_and_viewer():
+    from aerocalc.viewer import design_payload, prop_mesh
+    from aerocalc.aerodynamics import Aerodynamics
+    ac = Aircraft.load(EX / "light_aircraft.json")
+    res = run_analysis(ac, ["aero", "propulsion", "propsize"])
+    assert res["prop_sizing"]["current"]["diameter_m"] == pytest.approx(1.9)
+    html = build_html(res)
+    assert "Подбор диаметра воздушного винта" in html
+    assert any("Диаметр винта" in x["parameter"] for x in res["datasheet"])
+    V, F, hub = prop_mesh(ac)
+    assert hub[0] == 0.0 and abs(V[:, 1:]).max() <= 1.9 / 2 + 1e-9   # тянущий винт в носу, радиус D/2
+    dp = design_payload(ac, Aerodynamics(ac))
+    assert dp["prop"]["D"] == pytest.approx(1.9) and len(dp["prop"]["rows"]) >= 20

@@ -43,6 +43,10 @@ SPEC = [
      ("propulsion.propeller.cruise.J", "propulsion.propeller.cruise.CT", "propulsion.propeller.cruise.CP"), "", 1),
     ("Силовая установка", "М конца лопасти: на месте / в крейсере",
      ("propulsion.propeller.static.tip_mach", "propulsion.propeller.cruise.tip_mach"), "", 1),
+    ("Силовая установка", "Диаметр винта: текущий / рекомендуемый",
+     ("prop_sizing.current.diameter_m", "prop_sizing.recommended_m"), "м", 1),
+    ("Силовая установка", "Допустимый диаметр винта (мин / макс)",
+     ("prop_sizing.feasible_range_m.0", "prop_sizing.feasible_range_m.1"), "м", 1),
     ("Силовая установка", "Крутящий момент винта (взлёт)", "propulsion.propeller.static.torque_Nm", "Н·м", 1),
     ("Силовая установка", "Нагрузка на диск / на мощность",
      ("propulsion.propeller.disc_loading_N_m2", "propulsion.propeller.power_loading_kg_kW"), "Н/м² / кг/кВт", 1),
@@ -128,6 +132,10 @@ def _get(r, path):
     o, parts = r, path.split(".")
     i = 0
     while i < len(parts):
+        if isinstance(o, list) and parts[i].isdigit():
+            k = int(parts[i])
+            o, i = (o[k] if k < len(o) else None), i + 1
+            continue
         if not isinstance(o, dict):
             return None
         for j in range(len(parts), i, -1):

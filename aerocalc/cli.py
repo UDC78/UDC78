@@ -6,6 +6,8 @@
   aerocalc model-info tank.stl --units mm            характеристики 3D-модели (STL/OBJ)
   aerocalc edit uav.json htail.arm=2.6 vtail.arm=2.55 tail_booms.spacing_m=1.8 -o uav2.json
                                                      изменить параметры (точечная нотация), с проверкой
+  aerocalc prop-size examples/light_aircraft.json [--d-min 1.4 --d-max 2.3] [--rpm 2700] [--goal cruise]
+                     [--apply [-o new.json]]           подбор (регулировка) диаметра винта
   aerocalc launch examples/uav_twin_boom.json -o launch/  пиростарт + хвостовое оперение
   aerocalc pyro examples/pyro_uav.json -o out/pyro   отдельный расчёт пиротехнического старта
   aerocalc pyro-init examples/uav_twin_boom.json -o my_pyro.json [--grain]  исходные данные старта по модели
@@ -179,6 +181,40 @@ def cmd_edit(a):
     return 0
 
 
+def cmd_prop_size(a):
+    from .model import Aircraft
+    from .propsize import GOALS, apply_diameter, prop_sweep
+    src = Path(a.aircraft)
+    data = json.loads(src.read_text(encoding="utf-8"))
+    ac = Aircraft.from_dict(data)
+    r = prop_sweep(ac, d_min=a.d_min, d_max=a.d_max, n=a.n, rpm=a.rpm, goal=a.goal, pyro=not a.no_pyro)
+    print(f"\n=== Подбор диаметра винта: {ac.name} ({r['rpm']:.0f} об/мин) ===")
+    print(f"{'D, м':>7} {'Тяга, Н':>8} {'Vy, м/с':>8} {'Взлёт, м':>9} {'КПД кр.':>8} {'кг/ч':>7} "
+          f"{'Mконца':>11} {'Зазор, м':>9}  Ограничения")
+    for x in r["rows"]:
+        fuel = "—" if x["fuel_cruise_kg_h"] is None else f"{x['fuel_cruise_kg_h']:.2f}"
+        gc = "—" if x.get("ground_clearance_m") is None else f"{x['ground_clearance_m']:.2f}"
+        mark = "*" if abs(x["diameter_m"] - (r["recommended_m"] or -1)) < 1e-9 else " "
+        print(f"{mark}{x['diameter_m']:6.3f} {x['static_thrust_N']:8.0f} {x['roc_ms']:8.2f} {x['takeoff_m']:9.0f} "
+              f"{x['eta_cruise']:8.3f} {fuel:>7} {x['tip_mach_static']:5.2f}/{x['tip_mach_cruise']:.2f} {gc:>9}  "
+              + ("ok" if x["ok"] else "; ".join(x["limits"])))
+    print()
+    for g, o in r["optima"].items():
+        print(f"  {o['label']}: D = {o['diameter_m']:.3f} м")
+    rng = r["feasible_range_m"]
+    print(f"  Допустимый диапазон: {rng[0]:.3f}…{rng[1]:.3f} м" if rng else "  Допустимых диаметров нет")
+    for n in r["notes"]:
+        print(f"  ! {n}")
+    if a.apply:
+        if not r["recommended_m"]:
+            raise ValueError("нечего применять: нет допустимого диаметра")
+        out = Path(a.output) if a.output else src
+        out.write_text(json.dumps(apply_diameter(data, r["recommended_m"], a.rpm), ensure_ascii=False, indent=2)
+                       + "\n", encoding="utf-8")
+        print(f"Диаметр {r['recommended_m']:.3f} м ({GOALS[a.goal][0]}) записан: {out}")
+    return 0
+
+
 def cmd_launch(a):
     from .analysis import run_analysis
     from .model import Aircraft
@@ -339,6 +375,19 @@ def main(argv=None):
     s.add_argument("set", nargs="+", metavar="ключ=значение")
     s.add_argument("-o", "--output", help="куда сохранить (по умолчанию — исходный файл)")
     s.set_defaults(func=cmd_edit)
+
+    s = sub.add_parser("prop-size", help="подбор (регулировка) диаметра воздушного винта")
+    s.add_argument("aircraft")
+    s.add_argument("--d-min", type=float, help="минимальный диаметр, м (по умолчанию 0.6·D)")
+    s.add_argument("--d-max", type=float, help="максимальный диаметр, м (по умолчанию 1.4·D)")
+    s.add_argument("-n", type=int, default=15, help="число диаметров")
+    s.add_argument("--rpm", type=float, help="обороты винта (другой редуктор), об/мин")
+    s.add_argument("--goal", default="climb", choices=["climb", "takeoff", "cruise", "static"],
+                   help="цель: climb — Vy, takeoff — взлётная дистанция, cruise — расход, static — тяга на месте")
+    s.add_argument("--no-pyro", action="store_true", help="без проверки зазоров пиростарта")
+    s.add_argument("--apply", action="store_true", help="записать рекомендуемый диаметр в исходные данные")
+    s.add_argument("-o", "--output", help="куда сохранить при --apply (по умолчанию — исходный файл)")
+    s.set_defaults(func=cmd_prop_size)
 
     s = sub.add_parser("launch", help="расчёт пиротехнического старта (направляющая / RATO)")
     s.add_argument("aircraft")

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,40 @@ KIND_RU = {"wing": "крыло", "htail": "ГО", "vtail": "киль", "body": "
 
 def _b64(a, dtype):
     return base64.b64encode(np.ascontiguousarray(a, dtype=dtype).tobytes()).decode()
+
+
+def prop_mesh(ac, n_seg: int = 6):
+    """Лопасти и кок воздушного винта (одномоторный самолёт; в расчёте давления не участвует)."""
+    from .stability import prop_x_from_nose
+    p = ac.propulsion
+    if p.type != "propeller" or p.engines != 1:
+        return None
+    x0, z0 = prop_x_from_nose(ac), p.thrust_line_z_m
+    R = p.prop_diameter / 2
+    c = max(p.prop_chord_ratio * p.prop_diameter, 0.01)
+    V, F = [], []
+    for k in range(max(p.prop_blades, 1)):
+        ph = 2 * math.pi * k / max(p.prop_blades, 1) + math.pi / 2
+        ey, ez = math.cos(ph), math.sin(ph)                # вдоль лопасти
+        ty, tz = -ez, ey                                   # поперёк (в плоскости диска)
+        base = len(V)
+        for i in range(n_seg + 1):
+            r = R * (0.15 + 0.85 * i / n_seg)
+            w = c * (1.0 - 0.45 * (i / n_seg) ** 2) / 2
+            for sgn in (-1, 1):
+                V.append([x0 + sgn * 0.25 * w, r * ey + sgn * w * ty, z0 + r * ez + sgn * w * tz])
+        for i in range(n_seg):
+            a, b = base + 2 * i, base + 2 * i + 2
+            F += [[a, b, a + 1], [a + 1, b, b + 1]]
+    base = len(V)                                          # кок
+    rs, ls = 0.16 * R, 0.4 * R * (1 if p.placement == "tractor" else -1)
+    V.append([x0 - ls, 0.0, z0])
+    for j in range(16):
+        t = 2 * math.pi * j / 16
+        V.append([x0, rs * math.cos(t), z0 + rs * math.sin(t)])
+    for j in range(16):
+        F.append([base, base + 1 + j, base + 1 + (j + 1) % 16])
+    return np.array(V, float), np.array(F, np.int64), [x0, 0.0, z0]
 
 
 def viewer_payload(ac, flow: dict, max_faces_visual: int = 60000) -> dict:
@@ -59,6 +94,12 @@ def viewer_payload(ac, flow: dict, max_faces_visual: int = 60000) -> dict:
     for md in meshes:
         md.pop("_mesh")
         md.pop("_orig")
+    pm = prop_mesh(ac)
+    if pm is not None:
+        meshes.append({"name": "Воздушный винт", "kind": "prop", "kind_ru": "винт", "pos": _b64(pm[0], "<f4"),
+                       "idx": _b64(pm[1], "<u4"), "nv": len(pm[0]), "decimated": False, "hub": pm[2]})
+        for c in cases:
+            c["cp"].append(None)
     pf = fm.aero.pf
     return {"title": ac.name, "ref": fm.ref, "warnings": flow["warnings"], "meshes": meshes, "cases": cases,
             "cp_range": [lo, hi], "design": design_payload(ac, fm.aero),
@@ -82,6 +123,16 @@ def design_payload(ac, aero) -> dict:
     if d["twin"]:
         bs = boom_sizing(ac, aero.pf, 1.4 * ac.operations.vmo_kt, 3.8)
         d["boom_mpm"] = bs["mass_total_kg"] / max(bs["length_m"], 1e-6)
+    if ac.propulsion.type == "propeller":
+        from .propsize import prop_sweep
+        sw = prop_sweep(ac, aero, n=25)
+        keys = ("diameter_m", "static_thrust_N", "roc_ms", "takeoff_m", "eta_cruise", "fuel_cruise_kg_h",
+                "tip_mach_static", "tip_mach_cruise", "ground_clearance_m", "plume_clearance_m", "rail_clearance_m")
+        d["prop"] = {"D": ac.propulsion.prop_diameter, "rpm": ac.propulsion.prop_rpm,
+                     "rows": [{**{k: r.get(k) for k in keys}, "ok": r["ok"], "limits": r["limits"]}
+                              for r in sw["rows"]],
+                     "recommended": sw["recommended_m"], "goal": sw["goal_label"],
+                     "range": sw["feasible_range_m"]}
     return d
 
 
@@ -144,7 +195,7 @@ background:rgba(20,28,42,.7);padding:6px 10px;border-radius:8px}
  <label><input type="checkbox" id="anim" checked> Анимация потока (частицы)</label>
  <label><input type="checkbox" id="wire"> Сетка панелей</label>
  <label><input type="checkbox" id="mirror"> Только правая половина</label>
- <h2>Плечо оперения (редактор)</h2><div id="design"></div>
+ <h2>Редактор: оперение и винт</h2><div id="design"></div>
  <h2>Элементы</h2><div id="meshes"></div>
  <h2>Своя 3D-модель (STL/OBJ)</h2>
  <div class="row"><input type="file" id="file" accept=".stl,.obj" style="max-width:100%"></div>
@@ -214,7 +265,7 @@ function buf(data,target=gl.ARRAY_BUFFER){const b=gl.createBuffer();gl.bindBuffe
 function attr(p,name,b,size){const l=gl.getAttribLocation(p,name);if(l<0)return;gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,size,gl.FLOAT,false,0,0);}
 function off(p,name){const l=gl.getAttribLocation(p,name);if(l>=0)gl.disableVertexAttribArray(l);}
 // ---------- сетки
-const PALETTE={boom:[.70,.74,.80],wing:[.78,.81,.86],htail:[.78,.81,.86],vtail:[.74,.77,.83],body:[.82,.84,.88],nacelle:[.66,.69,.75],store:[.86,.78,.55],visual:[.62,.78,.70]};
+const PALETTE={boom:[.70,.74,.80],wing:[.78,.81,.86],htail:[.78,.81,.86],vtail:[.74,.77,.83],body:[.82,.84,.88],nacelle:[.66,.69,.75],store:[.86,.78,.55],visual:[.62,.78,.70],prop:[.35,.38,.44]};
 function normals(P,I){const N=new Float32Array(P.length);for(let f=0;f<I.length;f+=3){const a=I[f]*3,b=I[f+1]*3,c=I[f+2]*3;
  const u=[P[b]-P[a],P[b+1]-P[a+1],P[b+2]-P[a+2]],v=[P[c]-P[a],P[c+1]-P[a+1],P[c+2]-P[a+2]],n=cross(u,v);
  for(const k of [a,b,c]){N[k]+=n[0];N[k+1]+=n[1];N[k+2]+=n[2];}}return N;}
@@ -273,7 +324,8 @@ meshList();
 
 // ---------- редактор плеча оперения: геометрия и устойчивость пересчитываются в браузере
 const DS=D.design;
-const ED={lh:DS.lh,lv:DS.lv,Sh:DS.Sh,sp:DS.sp,link:true};
+const ED={lh:DS.lh,lv:DS.lv,Sh:DS.Sh,sp:DS.sp,link:true,D:DS.prop?DS.prop.D:0};
+const HUB=(D.meshes.find(m=>m.kind==="prop")||{}).hub;
 function bb(m){let a=1e9,b=-1e9;for(let i=0;i<m.P0.length;i+=3){a=Math.min(a,m.P0[i]);b=Math.max(b,m.P0[i]);}return[a,b];}
 const G0={};
 for(const m of meshes){if(m.user)continue;const [a,b]=bb(m);
@@ -304,6 +356,8 @@ function applyGeom(){const dH=ED.lh-DS.lh,dV=ED.lv-DS.lv,dsp=(ED.sp-DS.sp)/2;let
    for(let i=0;i<P.length;i+=3){P[i]=xs+(P0[i]-xs)*k;P[i+1]=P0[i+1]+(m.name.includes("лев")?-dsp:dsp);}}
   else if(m.kind==="body"&&!DS.twin&&m.name==="Фюзеляж"){const xs=DS.x_split;let L=-1e9;for(let i=0;i<P0.length;i+=3)L=Math.max(L,P0[i]);
    const k=(L-xs+Math.max(dH,dV))/(L-xs);for(let i=0;i<P.length;i+=3)if(P0[i]>xs)P[i]=xs+(P0[i]-xs)*k;}
+  else if(m.kind==="prop"&&HUB&&DS.prop){const k=ED.D/DS.prop.D,sx=!DS.twin&&HUB[0]>DS.x_split?Math.max(dH,dV):0;
+   for(let i=0;i<P.length;i+=3){P[i]=P0[i]+sx;P[i+1]=HUB[1]+(P0[i+1]-HUB[1])*k;P[i+2]=HUB[2]+(P0[i+2]-HUB[2])*k;}}
   else continue;
   setPos(m,P);}
  return G0.boom?(G0.boom[1]-G0.boom[0]+endShift):0;}
@@ -319,13 +373,18 @@ slider("lh","Плечо ГО, м",...rr(DS.lh,0.5,1.8),0.01);
 slider("lv","Плечо ВО, м",...rr(DS.lv,0.5,1.8),0.01);
 slider("Sh","Площадь ГО, м²",...rr(DS.Sh,0.5,1.8),0.005);
 if(DS.twin)slider("sp","Расстояние между балками, м",...rr(DS.sp,0.5,1.8),0.01);
+if(DS.prop){const rw=DS.prop.rows;slider("D","Диаметр винта, м",rw[0].diameter_m,rw[rw.length-1].diameter_m,0.005);}
+function propAt(D){const rw=DS.prop.rows;let i=0;while(i<rw.length-2&&rw[i+1].diameter_m<D)i++;
+ const a=rw[i],b=rw[i+1],t=Math.min(Math.max((D-a.diameter_m)/(b.diameter_m-a.diameter_m),0),1),o={};
+ for(const k in a){if(typeof a[k]==="number"&&typeof b[k]==="number")o[k]=a[k]+(b[k]-a[k])*t;else o[k]=a[k];}
+ const nb=t<0.5?a:b;o.ok=nb.ok;o.limits=nb.limits;return o;}
 (function(){const l=document.createElement("label");l.innerHTML=`<input type="checkbox" id="link" checked> Менять плечи ГО и ВО вместе`;
  $("#design").appendChild(l);l.querySelector("input").onchange=e=>{ED.link=e.target.checked;};
  const k=document.createElement("div");k.className="kv";k.id="dres";k.style.marginTop="6px";$("#design").appendChild(k);
  const row=document.createElement("div");row.className="row";row.style.marginTop="6px";
  row.innerHTML=`<button id="dl">Скачать JSON</button><button id="rst">Сброс</button>`;$("#design").appendChild(row);
  const n=document.createElement("div");n.className="note";n.id="dnote";$("#design").appendChild(n);})();
-function update(){for(const k of ["lh","lv","Sh","sp"]){const e=$("#v_"+k);if(e)e.textContent=ED[k].toFixed(k==="Sh"?3:2);}
+function update(){for(const k of ["lh","lv","Sh","sp","D"]){const e=$("#v_"+k);if(e)e.textContent=ED[k].toFixed(k==="Sh"||k==="D"?3:2);}
  const L=applyGeom(),s=stab();const cls=v=>v<0.05?"bad":"okc";
  let h=`<span>V_ГО / V_ВО</span><span>${s.VH.toFixed(3)} / ${s.VV.toFixed(4)}</span>
  <span>Фокус, % САХ</span><span>${(100*s.hn).toFixed(1)}</span>
@@ -333,16 +392,29 @@ function update(){for(const k of ["lh","lv","Sh","sp"]){const e=$("#v_"+k);if(e)
  <span>Запас (пер. центр.)</span><span>${(100*s.smF).toFixed(1)} %</span>`;
  if(DS.twin)h+=`<span>Удлинение ГО</span><span>${s.ARh.toFixed(2)}</span><span>Длина балки</span><span>${L.toFixed(2)} м</span>
  <span>Масса балок ≈</span><span>${(DS.boom_mpm*L).toFixed(1)} кг</span>`;
+ if(DS.prop){const q=propAt(ED.D),f=(v,n)=>v==null?"—":v.toFixed(n);
+  h+=`<span style="grid-column:1/3;margin-top:6px;color:#93a1b8">Винт, D = ${ED.D.toFixed(2)} м, ${DS.prop.rpm.toFixed(0)} об/мин</span>
+  <span>Тяга на месте</span><span>${f(q.static_thrust_N,0)} Н</span>
+  <span>Vy у земли</span><span>${f(q.roc_ms,2)} м/с</span>
+  <span>Взлётная дистанция</span><span>${f(q.takeoff_m,0)} м</span>
+  <span>КПД / расход в крейсере</span><span>${f(q.eta_cruise,3)} / ${f(q.fuel_cruise_kg_h,2)} кг/ч</span>
+  <span>Mконца: место / крейсер</span><span>${f(q.tip_mach_static,2)} / ${f(q.tip_mach_cruise,2)}</span>`;
+  if(q.ground_clearance_m!=null)h+=`<span>Зазор до земли</span><span>${f(q.ground_clearance_m,2)} м</span>`;
+  if(q.plume_clearance_m!=null)h+=`<span>Зазор до струи ускорителя</span><span>${f(q.plume_clearance_m,2)} м</span>`;
+  h+=`<span>Ограничения</span><span class="${q.ok?"okc":"bad"}">${q.ok?"выполнены":"нарушены"}</span>`;
+  if(!q.ok)h+=`<span style="grid-column:1/3" class="bad">${q.limits.join("; ")}</span>`;
+  if(DS.prop.recommended)h+=`<span style="grid-column:1/3;color:#93a1b8">Рекомендуемый D = ${DS.prop.recommended.toFixed(2)} м (${DS.prop.goal})</span>`;}
  $("#dres").innerHTML=h;
- const changed=Math.abs(ED.lh-DS.lh)+Math.abs(ED.lv-DS.lv)+Math.abs(ED.Sh-DS.Sh)+Math.abs(ED.sp-DS.sp)>1e-6;
+ const changed=Math.abs(ED.lh-DS.lh)+Math.abs(ED.lv-DS.lv)+Math.abs(ED.Sh-DS.Sh)+Math.abs(ED.sp-DS.sp)+(DS.prop?Math.abs(ED.D-DS.prop.D):0)>1e-6;
  $("#dnote").textContent=changed?"Геометрия изменена. Cp и линии тока показаны для исходной геометрии — скачайте JSON и пересчитайте: aerocalc analyze файл.json":
-  "Двигайте ползунки: оперение и "+(DS.twin?"балки":"хвостовая часть фюзеляжа")+" перестраиваются, устойчивость пересчитывается.";}
+  "Двигайте ползунки: оперение и "+(DS.twin?"балки":"хвостовая часть фюзеляжа")+" перестраиваются, устойчивость пересчитывается"+(DS.prop?"; диаметр винта — тяга, Vy, КПД, Mконца и зазоры по расчёту подбора винта":"")+".";}
 $("#dl").onclick=()=>{const a=JSON.parse(JSON.stringify(DS.ac));a.htail.arm=+ED.lh.toFixed(3);a.vtail.arm=+ED.lv.toFixed(3);
  a.htail.area=+ED.Sh.toFixed(4);if(DS.twin){a.tail_booms.spacing_m=+ED.sp.toFixed(3);}
  else a.htail.aspect_ratio=DS.AR_h;
+ if(DS.prop)a.propulsion.prop_diameter=+ED.D.toFixed(3);
  const bl=new Blob([JSON.stringify(a,null,2)],{type:"application/json"}),u=URL.createObjectURL(bl),e=document.createElement("a");
  e.href=u;e.download=(a.name||"aircraft").replace(/[^\wа-яА-ЯёЁ-]+/g,"_")+"_edit.json";e.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
-$("#rst").onclick=()=>{Object.assign(ED,{lh:DS.lh,lv:DS.lv,Sh:DS.Sh,sp:DS.sp});for(const k of ["lh","lv","Sh","sp"]){const r=$("#r_"+k);if(r)r.value=ED[k];}update();};
+$("#rst").onclick=()=>{Object.assign(ED,{lh:DS.lh,lv:DS.lv,Sh:DS.Sh,sp:DS.sp,D:DS.prop?DS.prop.D:0});for(const k of ["lh","lv","Sh","sp","D"]){const r=$("#r_"+k);if(r)r.value=ED[k];}update();};
 update();
 // легенда
 (function(){const c=$("#leg"),x=c.getContext("2d"),g=x.createLinearGradient(0,0,220,0);

@@ -55,7 +55,7 @@
     "type": "propeller",
     "engines": 1,
     "power_kW": 120,
-    "prop_efficiency": 0.8,
+    "prop_efficiency": 0.87,
     "prop_diameter": 1.9,
     "bsfc_kg_per_kWh": 0.29
   },

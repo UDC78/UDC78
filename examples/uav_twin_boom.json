@@ -55,7 +55,7 @@
     "type": "propeller",
     "engines": 1,
     "power_kW": 28,
-    "prop_efficiency": 0.75,
+    "prop_efficiency": 0.8,
     "prop_diameter": 0.76,
     "bsfc_kg_per_kWh": 0.36,
     "placement": "pusher",
@@ -65,7 +65,7 @@
     "thrust_line_z_m": 0.15,
     "prop_rotation": "right",
     "prop_blades": 2,
-    "figure_of_merit": 0.65
+    "figure_of_merit": 0.7
   },
   "mass": {
     "mtow": 180,

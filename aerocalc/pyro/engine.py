@@ -2,7 +2,8 @@
 
 ДВС: мощность по плотности воздуха (Гагг–Феррар, P/P0 = 1.132·σ − 0.132; с наддувом — постоянна до
 высоты границы). Винт — идеальный пропеллер (теория импульсов): T·(V + vi) = Pэф, vi — индуктивная
-скорость, Pэф = P·[FM + (η − FM)·(1 − e^(−V/15))] — от качества винта на месте к КПД в полёте.
+скорость, Pэф = P·[FM + (η − FM)·(1 − e^(−V/15))]·k_M − Pпр — от качества винта на месте к КПД в
+полёте, с профильными (Pпр) и волновыми (k_M, Mконца > 0.85) потерями лопастей (aerocalc.propulsion).
 Реактивный момент Q = P/ω (крен против вращения винта), прирост скоростного напора в струе
 Δq = T/Aдиска (обдув рулей у тянущего винта).
 """
@@ -34,6 +35,8 @@ class EngineModel:
             self.P = 1000 * e.power_kW * k
             self.A = math.pi * e.prop_diameter_m ** 2 / 4
             self.omega = e.rpm * 2 * math.pi / 60
+            from ..atmosphere import isa
+            self.a_snd = isa(altitude_m).a
             x = e.x_m if e.x_m != 0 else (0.45 if e.placement == "tractor" else -0.45) * a.length_m
             self.x, self.z = x, e.z_m
             self.tau = math.radians(e.thrust_angle_deg)
@@ -53,26 +56,12 @@ class EngineModel:
             self.T_static = max(a.engine_thrust_static_N, 0.0) if on else 0.0
 
     # ------------------------------------------------------------ винт
-    def _p_eff(self, V):
-        e = self.e
-        return self.P * (e.figure_of_merit + (e.prop_efficiency - e.figure_of_merit) * (1 - math.exp(-V / V_BLEND)))
-
     def _thrust(self, V):
-        V = max(V, 0.0)
-        Pe = self._p_eff(V)
-        if Pe <= 0:
-            return 0.0
-        k = 2 * self.rho * self.A
-
-        def f(T):
-            vi = -V / 2 + math.sqrt(V * V / 4 + T / k)
-            return T * (V + vi) - Pe
-        hi = (Pe ** 2 * k) ** (1 / 3) * 1.01 + 1.0      # статическая тяга идеального винта
-        lo = 0.0
-        for _ in range(40):
-            mid = 0.5 * (lo + hi)
-            lo, hi = (mid, hi) if f(mid) < 0 else (lo, mid)
-        return lo
+        from ..propulsion import prop_thrust
+        e = self.e
+        return prop_thrust(V, self.rho, self.P, e.prop_diameter_m, e.figure_of_merit, e.prop_efficiency,
+                           rpm=e.rpm, blades=e.prop_blades, a_snd=self.a_snd,
+                           chord_ratio=e.prop_chord_ratio, cd0=e.prop_cd0)
 
     def thrust(self, Va: float) -> float:
         if not self.on:

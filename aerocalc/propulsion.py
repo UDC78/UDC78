@@ -7,7 +7,10 @@
 * propeller     — ДВС (piston: Гагг–Феррар P/P0 = 1.132σ − 0.132, наддув до высоты границы) или
                   ТВД (turboprop: P ~ σ^0.7); винт — теория идеального пропеллера:
                   T·(V + vi) = Pэф, Pэф = P·[FM + (η − FM)·(1 − e^(−V/15))]: от качества винта на месте
-                  к максимальному КПД в полёте; реактивный момент, коэффициенты CT, CP, J, Mконца.
+                  к максимальному КПД в полёте (FM и η — без профильных и волновых потерь); профильная
+                  мощность лопастей Pпр = B·½ρ·cx0·c·Ω·∫(Ω²r² + V²)·r·dr (c = chord_ratio·D) и волновые
+                  потери при Mконца > 0.85 считаются явно — поэтому у винта есть оптимальный диаметр;
+                  реактивный момент, коэффициенты CT, CP, J, Mконца.
 """
 from __future__ import annotations
 
@@ -19,12 +22,36 @@ from .units import G0
 
 
 V_BLEND = 15.0
+TIP_MACH_CRIT = 0.85
+ROOT_CUT = 0.2
 
 
-def prop_thrust(V: float, rho: float, P: float, D: float, fm: float, eta: float) -> float:
-    """Тяга одного винта (Н) по теории идеального пропеллера с потерями."""
+def blade_losses(V: float, rho: float, D: float, rpm: float, blades: int = 2, a_snd: float = 340.3,
+                 chord_ratio: float = 0.08, cd0: float = 0.010) -> tuple[float, float]:
+    """(коэффициент волновых потерь k_M ≤ 1, профильная мощность одного винта, Вт)."""
+    if rpm <= 0 or D <= 0:
+        return 1.0, 0.0
+    Om = rpm * 2 * math.pi / 60
+    R = D / 2
+    r0 = ROOT_CUT * R
+    c = chord_ratio * D
+    P_pr = blades * 0.5 * rho * cd0 * c * Om * (Om * Om * (R ** 4 - r0 ** 4) / 4 + V * V * (R * R - r0 * r0) / 2)
+    m_tip = math.hypot(Om * R, V) / a_snd
+    k_m = max(0.3, 1 - 1.2 * max(0.0, m_tip - TIP_MACH_CRIT))
+    return k_m, P_pr
+
+
+def _blend(V: float, fm: float, eta: float) -> float:
+    return fm + (eta - fm) * (1 - math.exp(-max(V, 0.0) / V_BLEND))
+
+
+def prop_thrust(V: float, rho: float, P: float, D: float, fm: float, eta: float, rpm: float = 0.0,
+                blades: int = 2, a_snd: float = 340.3, chord_ratio: float = 0.08, cd0: float = 0.010) -> float:
+    """Тяга одного винта (Н): идеальный пропеллер с индуктивными, профильными и волновыми потерями.
+    rpm = 0 — без профильных и волновых потерь (они входят в FM и η)."""
     V = max(V, 0.0)
-    Pe = P * (fm + (eta - fm) * (1 - math.exp(-V / V_BLEND)))
+    k_m, P_pr = blade_losses(V, rho, D, rpm, blades, a_snd, chord_ratio, cd0)
+    Pe = P * _blend(V, fm, eta) * k_m - P_pr
     if Pe <= 0 or D <= 0:
         return 0.0
     k = 2 * rho * math.pi * D * D / 4
@@ -43,6 +70,16 @@ def power_lapse(kind: str, rho: float, supercharged: bool = False, rho_crit: flo
     if supercharged and rho_crit is not None:
         return 1.0 if rho >= rho_crit else max(1.132 * sigma / (rho_crit / 1.225) - 0.132, 0.0)
     return max(1.132 * sigma - 0.132, 0.0)
+
+
+def prop_power(T: float, V: float, rho: float, D: float, fm: float, eta: float, rpm: float = 0.0,
+               blades: int = 2, a_snd: float = 340.3, chord_ratio: float = 0.08, cd0: float = 0.010) -> float:
+    """Мощность на валу (Вт), потребная для тяги T одного винта (частичный режим)."""
+    V = max(V, 0.0)
+    k = 2 * rho * math.pi * D * D / 4
+    vi = -V / 2 + math.sqrt(V * V / 4 + max(T, 0.0) / k)
+    k_m, P_pr = blade_losses(V, rho, D, rpm, blades, a_snd, chord_ratio, cd0)
+    return (max(T, 0.0) * (V + vi) + P_pr) / (_blend(V, fm, eta) * k_m)
 
 
 class Engine:
@@ -88,7 +125,13 @@ class Engine:
             t = p.thrust_static_N * at.sigma**p.lapse_exponent * max(1 - p.mach_lapse * M, 0.1)
             return p.engines * t
         P1 = self.shaft_power(h) / p.engines
-        return p.engines * prop_thrust(V, at.rho, P1, p.prop_diameter, p.figure_of_merit, p.prop_efficiency)
+        return p.engines * prop_thrust(V, at.rho, P1, p.prop_diameter, p.figure_of_merit, p.prop_efficiency,
+                                       **self._blade(h))
+
+    def _blade(self, h: float) -> dict:
+        p = self.p
+        return {"rpm": p.prop_rpm, "blades": p.prop_blades, "a_snd": isa(h).a,
+                "chord_ratio": p.prop_chord_ratio, "cd0": p.prop_cd0}
 
     def static_thrust_sl(self) -> float:
         return self.thrust(0.0, 0.0, "max")
@@ -104,10 +147,10 @@ class Engine:
             P = self.shaft_power(h)
             return max(self.thrust(V, h) * V / P, 0.05) if P > 0 else p.prop_efficiency
         T1 = max(T, 0.0) / p.engines
-        k = 2 * isa(h).rho * math.pi * p.prop_diameter ** 2 / 4
-        vi = -V / 2 + math.sqrt(V * V / 4 + T1 / k)
-        f = p.figure_of_merit + (p.prop_efficiency - p.figure_of_merit) * (1 - math.exp(-V / V_BLEND))
-        return max(f * V / (V + vi), 0.05)
+        if T1 <= 0:
+            return 0.05
+        P1 = prop_power(T1, V, isa(h).rho, p.prop_diameter, p.figure_of_merit, p.prop_efficiency, **self._blade(h))
+        return max(T1 * V / P1, 0.05)
 
     def shaft_power(self, h: float) -> float:
         p = self.p
@@ -135,7 +178,9 @@ class Engine:
                         "CP": P1 / (at.rho * n ** 3 * D ** 5) if n > 0 else 0.0,
                         "tip_mach": math.hypot(math.pi * D * n, V) / at.a,
                         "torque_Nm": P1 / (2 * math.pi * n) if n > 0 else 0.0,
-                        "thrust_per_kW_N": T1 / (P1 / 1e3) if P1 > 0 else 0.0}
+                        "thrust_per_kW_N": T1 / (P1 / 1e3) if P1 > 0 else 0.0,
+                        "profile_loss_kW": blade_losses(V, at.rho, D, p.prop_rpm, p.prop_blades, at.a,
+                                                        p.prop_chord_ratio, p.prop_cd0)[1] / 1e3}
         T0 = out["static"]["thrust_N"]
         out.update({"kind": p.engine_kind, "placement": p.placement, "rotation": p.prop_rotation,
                     "blades": p.prop_blades, "diameter_m": D, "rpm": p.prop_rpm,

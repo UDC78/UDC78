@@ -163,6 +163,7 @@ def build_html(r: dict) -> str:
         s.append(_figs(r, "performance"))
 
     s.extend(_sec_propulsion(r))
+    s.extend(_sec_prop_sizing(r))
     s.extend(_sec_maneuver(r))
     s.extend(_sec_design(r))
 
@@ -344,6 +345,46 @@ def _sec_propulsion(r):
         ], ["Параметр", "На месте, H = 0", f"Крейсер, H = {cr['h_m']:.0f} м"]))
         s.append(_table([[x["h_m"], x["power_kW"]] for x in pr["power_lapse"]], ["H, м", "Мощность (все), кВт"]))
     s.append(_figs(r, "propulsion"))
+    return s
+
+
+def _sec_prop_sizing(r):
+    ps = r.get("prop_sizing")
+    if not ps:
+        return []
+    cur = ps["current"]
+    rng = ps.get("feasible_range_m")
+    s = ["<h2>Подбор диаметра воздушного винта</h2>",
+         f"<p>Перебор диаметров при {ps['rpm']:.0f} об/мин. С ростом диаметра уменьшаются индуктивные потери, но "
+         "растут профильная мощность лопастей и число Маха конца лопасти и уменьшаются зазоры, поэтому у винта "
+         f"есть оптимальный диаметр. Цель подбора — {html.escape(ps['goal_label'])} (propulsion.prop_sizing_goal). "
+         f"Текущий диаметр {cur['diameter_m']:.2f} м, допустимый диапазон "
+         + (f"{rng[0]:.2f}…{rng[1]:.2f} м" if rng else "— нет") + ", рекомендуемый "
+         + (f"<b>{ps['recommended_m']:.2f} м</b>" if ps.get("recommended_m") else "—") + ".</p>"]
+    lims = [x for x in (ps.get("limit_low"), ps.get("limit_high")) if x]
+    if lims:
+        s.append("<p>Границы диапазона: " + "; ".join(html.escape(x) for x in lims) + ".</p>")
+    s.append(_table([[o["label"], o["diameter_m"], f"{_f(o['value'])} {o['unit']}"] for o in ps["optima"].values()],
+                    ["Цель", "Оптимальный D, м", "Значение"]))
+    for n in ps["notes"]:
+        s.append(f"<div class='warn'>{html.escape(n)}</div>")
+    s.append(_figs(r, "prop_sizing"))
+
+    def g(x, k, n=2):
+        v = x.get(k)
+        return "—" if v is None else f"{v:.{n}f}"
+    rows = [[f"{x['diameter_m']:.3f}", f"{x['static_thrust_N']:.0f}", g(x, "roc_ms"), f"{x['takeoff_m']:.0f}",
+             g(x, "eta_cruise", 3), g(x, "fuel_cruise_kg_h"), f"{x['tip_mach_static']:.2f} / {x['tip_mach_cruise']:.2f}",
+             g(x, "ground_clearance_m"), g(x, "plume_clearance_m"),
+             _ok(x["ok"], "да", "нет: " + html.escape("; ".join(x["limits"])))] for x in ps["rows"]]
+    head = ["D, м", "Тяга на месте, Н", "Vy, м/с", "Взлётная дист., м", "КПД крейс.", "Расход, кг/ч",
+            "Mконца место / крейсер", "Зазор до земли, м", "Зазор до струи, м", "Ограничения"]
+    for col in (8, 7):
+        if all(row[col] == "—" for row in rows):
+            head.pop(col)
+            for row in rows:
+                row.pop(col)
+    s.append(_table(rows, head))
     return s
 
 

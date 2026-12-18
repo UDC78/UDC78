@@ -43,7 +43,7 @@ def jsonable(o):
 
 ALL_MODULES = ["aero", "airfoil", "flow", "propulsion", "performance", "maneuver", "design", "stall",
                "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics", "tail", "ground",
-               "launch", "pyro"]
+               "propsize", "launch", "pyro"]
 
 
 def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
@@ -117,6 +117,12 @@ def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
     if "ground" in mods:
         from .ground import ground_analysis
         res["ground"] = ground_analysis(ac, aero)
+    if "propsize" in mods and ac.propulsion.type == "propeller":
+        from .propsize import prop_sweep
+        res["prop_sizing"] = prop_sweep(ac, aero, goal=ac.propulsion.prop_sizing_goal if ac.propulsion.prop_sizing_goal in ("climb", "takeoff", "cruise", "static") else "climb")
+        if not res["prop_sizing"]["current"]["ok"]:
+            res["warnings"] = res["warnings"] + [
+                "Диаметр винта: " + "; ".join(res["prop_sizing"]["current"]["limits"])]
     if "dynamics" in mods:
         res["dynamics"] = analyze_dynamics(ac, aero, stab)
     if "tail" in mods:
@@ -274,6 +280,14 @@ def _sum_prop(pr):
                                                       f"{pp['cruise']['eta']:.2f}"}
 
 
+def _sum_propsize(ps):
+    rec = ps.get("recommended_m")
+    rng = ps.get("feasible_range_m")
+    return {"Винт: диаметр текущий / рекомендуемый, м": f"{ps['current']['diameter_m']:.2f} / "
+                                                         + (f"{rec:.2f}" if rec else "—"),
+            "Винт: допустимый диаметр, м": f"{rng[0]:.2f}…{rng[1]:.2f}" if rng else "нет"}
+
+
 def _sum_stab_power(sb):
     if not sb.get("power"):
         return {}
@@ -282,6 +296,7 @@ def _sum_stab_power(sb):
 
 _SUMMARY_EXTRA = [
     ("propulsion", _sum_prop),
+    ("prop_sizing", _sum_propsize),
     ("stability", _sum_stab_power),
     ("ground", _sum_ground),
     ("pyro", _sum_pyro),

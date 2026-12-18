@@ -134,15 +134,20 @@ class Propulsion:
     lapse_exponent: float = 0.75       # T ~ sigma^n
     mach_lapse: float = 0.25           # T ~ (1 - k·M)
     power_kW: float = 120.0            # на двигатель (винтовой)
-    prop_efficiency: float = 0.80
+    prop_efficiency: float = 0.87      # КПД винта в полёте без профильных и волновых потерь
     prop_diameter: float = 1.9
+    prop_chord_ratio: float = 0.08     # средняя хорда лопасти / диаметр
+    prop_cd0: float = 0.010            # профильное сопротивление сечений лопасти
+    prop_d_min: float = 0.0            # диапазон подбора диаметра винта, м (0 — 0.6·D)
+    prop_d_max: float = 0.0            # (0 — 1.4·D)
+    prop_sizing_goal: str = "climb"    # цель подбора: climb | takeoff | cruise | static
     placement: str = "tractor"         # винт: tractor — тянущий | pusher — толкающий (задний)
     prop_rpm: float = 2500.0
     engine_kind: str = "piston"        # для propeller: piston — ДВС | turboprop — ТВД
     supercharged: bool = False         # ДВС с наддувом: взлётная мощность до critical_altitude_m
     critical_altitude_m: float = 3000.0
     prop_blades: int = 2
-    figure_of_merit: float = 0.65      # качество винта на месте (статическая тяга)
+    figure_of_merit: float = 0.72      # качество винта на месте без профильных и волновых потерь
     prop_rotation: str = "right"       # right — по часовой стрелке, вид сзади
     prop_x_m: float = 0.0              # плоскость винта от носа фюзеляжа (0 — нос / хвост по placement)
     thrust_line_z_m: float = 0.0       # линия тяги выше ЦМ (+) / ниже (−), м
@@ -402,6 +407,10 @@ class Aircraft:
             err.append("propulsion.engine_kind: piston | turboprop")
         if p.prop_rotation not in ("right", "left"):
             err.append("propulsion.prop_rotation: right | left")
+        if p.prop_sizing_goal not in ("climb", "takeoff", "cruise", "static"):
+            err.append("propulsion.prop_sizing_goal: climb | takeoff | cruise | static")
+        if p.type == "propeller" and not (p.prop_diameter > 0 and 0 < p.prop_chord_ratio < 0.3 and p.prop_cd0 >= 0):
+            err.append("propulsion: prop_diameter > 0, prop_chord_ratio 0…0.3, prop_cd0 ≥ 0")
         if self.gear.type not in ("tricycle", "taildragger", "none"):
             err.append("gear.type: tricycle | taildragger | none")
         if self.operations.certification not in ("CS-23", "CS-25", "MIL"):

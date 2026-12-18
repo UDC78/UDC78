@@ -79,8 +79,11 @@ class Engine:
     power_kW: float = 28.0             # взлётная мощность у земли (МСА)
     rpm: float = 6000.0                # обороты винта
     prop_diameter_m: float = 0.85
-    prop_efficiency: float = 0.78      # максимальный КПД винта в полёте
-    figure_of_merit: float = 0.65      # качество винта на месте (статическая тяга)
+    prop_efficiency: float = 0.85      # КПД винта в полёте без профильных и волновых потерь
+    figure_of_merit: float = 0.72      # качество винта на месте без профильных и волновых потерь
+    prop_blades: int = 2
+    prop_chord_ratio: float = 0.08     # средняя хорда лопасти / диаметр
+    prop_cd0: float = 0.010            # профильное сопротивление сечений лопасти
     rotation: str = "right"            # right — по часовой стрелке, вид сзади | left
     supercharged: bool = False         # наддув: взлётная мощность до critical_altitude_m
     critical_altitude_m: float = 3000.0
@@ -407,8 +410,9 @@ def config_from_aircraft(path) -> PyroConfig:
         pf = Aerodynamics(ac).pf
         x_cg = pf.x_le_mac + ac.mass.cg_aft * pf.mac
         eng = Engine(type="piston", placement=pr.placement, power_kW=pr.power_kW * pr.engines,
-                     rpm=pr.prop_rpm, prop_diameter_m=pr.prop_diameter * math.sqrt(pr.engines),
+                     rpm=pr.prop_rpm / math.sqrt(pr.engines), prop_diameter_m=pr.prop_diameter * math.sqrt(pr.engines),
                      prop_efficiency=pr.prop_efficiency, figure_of_merit=pr.figure_of_merit,
+                     prop_blades=pr.prop_blades, prop_chord_ratio=pr.prop_chord_ratio, prop_cd0=pr.prop_cd0,
                      rotation=pr.prop_rotation, supercharged=pr.supercharged,
                      critical_altitude_m=pr.critical_altitude_m,
                      x_m=(x_cg - prop_x_from_nose(ac)) or (-1e-3 if pr.placement == "pusher" else 1e-3),
