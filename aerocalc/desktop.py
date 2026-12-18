@@ -50,7 +50,7 @@ def selftest(url: str) -> int:
     except Exception as e:                                     # noqa: BLE001
         print("selftest:", e, file=sys.stderr)
         return 1
-    print(f"selftest OK: {len(info['examples'])} примеров, {len(schema['sections'])} разделов форм")
+    print(f"selftest OK: {len(info['examples'])} examples, {len(schema['sections'])} form sections")
     return 0 if ok else 1
 
 
@@ -63,6 +63,9 @@ def main(argv=None):
     ap.add_argument("file", nargs="?", help="файл для открытия (перетаскивание на значок программы)")
     ap.add_argument("--selftest", action="store_true", help="проверить сервер и файлы интерфейса и выйти (код 0 — норма)")
     a = ap.parse_args(argv)
+    for st in (sys.stdout, sys.stderr):                    # консоль Windows (cp1252/cp866) и кириллица
+        if st is not None and hasattr(st, "reconfigure"):
+            st.reconfigure(errors="backslashreplace")
 
     app = App(a.workdir)
     srv, url = start_server(app, a.port)
