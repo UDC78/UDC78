@@ -363,6 +363,58 @@ class FlowModel:
             res["streamlines"] = self.streamlines(a, n_lines)
         return res
 
+    # ---------------------------------------------------------------- сечения поля течения («CFD-срезы»)
+    def slices(self, alpha_deg: float, strips: dict, etas=(0.15, 0.45, 0.75, 0.92), nx=89, nz=45,
+               n_cross=(81, 41)) -> dict:
+        """Поле течения в плоскостях для визуализации (вызывать сразу после solve(alpha_deg)).
+
+        * Продольные сечения крыла: 2D панельный метод (с толщиной профиля) при местном cl полосы — Cp и V/V∞.
+        * Поперечные плоскости за крылом и за оперением: скос потока (w) и поперечная скорость — концевые вихри
+          (вихревая решётка + источники тел)."""
+        from .panel2d import flow_field
+        a = math.radians(alpha_deg)
+        pf = self.aero.pf
+        code = self.ac.wing.airfoil
+        b = self.basis.get(code) or airfoil_basis(code)
+        self.basis[code] = b
+        wing = next(m for m in self.meshes if m.kind == "wing")
+        zw = _plane_z(wing)
+        st = strips["wing"]
+        ys, cls = np.asarray(st["y"]), np.asarray(st["cl"])
+        h = ys >= 0
+        X, Z = np.meshgrid(np.linspace(-0.5, 1.7, nx), np.linspace(-0.55, 0.55, nz))
+        sections = []
+        for eta in etas:
+            y = eta * pf.semi
+            cl = float(np.interp(y, ys[h], cls[h]))
+            a2 = math.degrees(float(alpha_for_cl(b, cl)))
+            U, V, CP, _ = flow_field(code, a2, X, Z)
+            sp = np.hypot(U, V)
+            # плоскость сечения в осях самолёта (хорда вдоль x), поток — под местным углом a2 к хорде
+            sections.append({"eta": eta, "y": y, "chord": float(pf.chord(y)), "x_le": float(pf.x_le(y)),
+                             "z": zw + y * math.tan(pf.dihedral), "cl": cl, "alpha_local_deg": a2,
+                             "nx": nx, "nz": nz, "x0": -0.5, "x1": 1.7, "z0": -0.55, "z1": 0.55,
+                             "cp": np.nan_to_num(CP, nan=-99.0).astype(np.float32),
+                             "speed": np.nan_to_num(sp, nan=-99.0).astype(np.float32)})
+        cross = []
+        allv = np.vstack([m.vertices for m in self.meshes])
+        x_wte = pf.x_le_root + pf.cr + 0.15 * pf.mac
+        x_tail = allv[:, 0].max() + 0.3 * pf.mac
+        ny, nzc = n_cross
+        yy = np.linspace(-0.7 * pf.b, 0.7 * pf.b, ny)
+        zz = zw + np.linspace(-0.28 * pf.b, 0.28 * pf.b, nzc)
+        Yg, Zg = np.meshgrid(yy, zz)
+        for name, xp in (("за крылом", x_wte), ("за оперением", x_tail)):
+            P = np.column_stack([np.full(Yg.size, xp), Yg.ravel(), Zg.ravel()])
+            v = self.velocity(P, a, core=0.04 * pf.mac)
+            # возмущения относительно набегающего потока (в осях потока: вниз — скос)
+            vy = v[:, 1]
+            wz = v[:, 2] - math.sin(a)
+            cross.append({"name": name, "x": float(xp), "ny": ny, "nz": nzc, "y0": float(yy[0]), "y1": float(yy[-1]),
+                          "z0": float(zz[0]), "z1": float(zz[-1]),
+                          "vy": vy.astype(np.float32), "vz": wz.astype(np.float32)})
+        return {"sections": sections, "cross": cross}
+
     # ---------------------------------------------------------------- поле скоростей и линии тока
     def velocity(self, P, alpha, core=None):
         core = 0.06 * self.ref["mac"] if core is None else core
@@ -469,12 +521,17 @@ def _limit_cp(cp, m: float):
     return np.clip(cp, -2 / (1.4 * m**2), cp_stag)
 
 
-def flow_analysis(ac, aero=None, alphas=None, mach=None, streamlines=True, n_lines=70) -> dict:
+def flow_analysis(ac, aero=None, alphas=None, mach=None, streamlines=True, n_lines=70, slices=False) -> dict:
     """Расчёт обтекания для серии углов атаки. Возвращает геометрию и поля для визуализации."""
     fm = FlowModel(ac, aero, mach)
     if alphas is None:
         alphas = default_alphas(ac, fm)
-    cases = [fm.solve(float(a), streamlines, n_lines) for a in alphas]
+    cases = []
+    for a in alphas:
+        c = fm.solve(float(a), streamlines, n_lines)
+        if slices:
+            c["slices"] = fm.slices(float(a), c["strips"])
+        cases.append(c)
     return {"model": fm, "cases": cases, "warnings": fm.warnings}
 
 

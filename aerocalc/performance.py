@@ -248,7 +248,8 @@ class Performance:
         return {"endurance_h": best[0] / 3600, "speed_kt": best[1] / KT}
 
     # ------------------------------------------------------------------ взлёт/посадка
-    def takeoff(self, W=None, h=None):
+    def takeoff(self, W=None, h=None, wind=0.0):
+        """Взлёт; wind — встречный ветер, м/с (< 0 — попутный)."""
         op = self.ac.operations
         W = self.ac.mass.mtow if W is None else W
         h = op.field_elevation_m if h is None else h
@@ -260,12 +261,13 @@ class Performance:
         K = self.aero.k_factor("takeoff", op.wing_height_m)
         cd0 = self.aero.cd0(0.15, h, "takeoff")
         CLg = 0.25 + 0.4 * self.ac.wing.takeoff.dCLmax
-        V, s, t, dt = 0.0, 0.0, 0.0, 0.05
-        while V < v_lof and t < 300:
-            q = 0.5 * at.rho * V**2
+        V, s, t, dt = 0.0, 0.0, 0.0, 0.05                          # V — путевая скорость
+        while V + wind < v_lof and t < 300:
+            Va = V + wind
+            q = 0.5 * at.rho * Va * abs(Va)
             L = q * self.S * CLg
             D = q * self.S * (cd0 + K * CLg**2)
-            a = (self.thrust(V, h) - D - op.runway_mu * max(W * G0 - L, 0)) / W
+            a = (self.thrust(max(Va, 0.0), h) - D - op.runway_mu * max(W * G0 - L, 0)) / W
             V += a * dt
             s += V * dt
             t += dt
@@ -280,11 +282,13 @@ class Performance:
             s_air = math.sqrt(R**2 - (R - h_obst) ** 2)
         else:
             s_air = R * math.sin(gam) + (h_obst - h_tr) / math.tan(gam)
+        s_air *= max(v_tr - wind, 0.1 * v_tr) / v_tr
         return {"ground_roll_m": s, "air_distance_m": s_air, "distance_to_obstacle_m": s + s_air,
                 "field_length_m": 1.15 * (s + s_air), "v_lof_kt": v_lof / KT,
                 "climb_gradient_pct": 100 * math.tan(gam), "obstacle_m": h_obst}
 
-    def landing(self, W=None, h=None):
+    def landing(self, W=None, h=None, wind=0.0):
+        """Посадка; wind — встречный ветер, м/с (< 0 — попутный)."""
         op = self.ac.operations
         W = self.ac.mass.mlw if W is None else W
         h = op.field_elevation_m if h is None else h
@@ -297,19 +301,21 @@ class Performance:
         gam = math.radians(3.0)
         R = (1.23 * vs) ** 2 / (0.2 * G0)
         h_f = R * (1 - math.cos(gam))
-        s_app = (h_obst - h_f) / math.tan(gam)
-        s_flare = R * math.sin(gam)
-        s_free = 3.0 * v_td
+        kg = max(v_a - wind, 0.1 * v_a) / v_a                       # путевая / воздушная скорость
+        s_app = (h_obst - h_f) / math.tan(gam) * kg
+        s_flare = R * math.sin(gam) * kg
+        s_free = 3.0 * (v_td - wind)
         cd0 = self.aero.cd0(0.15, h, "landing")
         K = self.aero.k_factor("landing", op.wing_height_m)
         CLg = 0.2
-        V, s, dt = v_td, 0.0, 0.05
+        V, s, dt = v_td - wind, 0.0, 0.05                          # путевая скорость
         rev = op.certification == "CS-25" and self.p.reverse_thrust_fraction > 0
         while V > 0.5:
-            q = 0.5 * at.rho * V**2
+            Va = V + wind
+            q = 0.5 * at.rho * Va * abs(Va)
             L = q * self.S * CLg
             D = q * self.S * (cd0 + K * CLg**2)
-            Tr = -self.thrust(V, h) * self.p.reverse_thrust_fraction if rev else 0.0
+            Tr = -self.thrust(max(Va, 0.0), h) * self.p.reverse_thrust_fraction if rev else 0.0
             a = (Tr - D - op.brake_mu * max(W * G0 - L, 0)) / W
             V += a * dt
             s += max(V, 0) * dt

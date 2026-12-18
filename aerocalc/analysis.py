@@ -42,7 +42,7 @@ def jsonable(o):
 
 
 ALL_MODULES = ["aero", "airfoil", "flow", "propulsion", "performance", "maneuver", "design", "stall",
-               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics", "tail", "ground",
+               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics", "wind", "tail", "ground",
                "propsize", "launch", "pyro"]
 
 
@@ -113,7 +113,7 @@ def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
         res["flutter"] = flutter_analysis(ac, aero, vn["speeds_kt"]["VD"])
     if "fatigue" in mods:
         res["fatigue"] = fatigue_analysis(ac, fem, vn)
-    stab = static_stability(ac, aero) if mods & {"stability", "dynamics", "launch"} else None
+    stab = static_stability(ac, aero) if mods & {"stability", "dynamics", "launch", "wind"} else None
     if "stability" in mods:
         res["stability"] = stab
     if "ground" in mods:
@@ -127,6 +127,16 @@ def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
                 "Диаметр винта: " + "; ".join(res["prop_sizing"]["current"]["limits"])]
     if "dynamics" in mods:
         res["dynamics"] = analyze_dynamics(ac, aero, stab)
+    if "wind" in mods:
+        from .wind import wind_analysis
+        gr = res.get("ground")
+        if gr is None and ac.gear.type != "none":
+            from .ground import ground_analysis
+            gr = ground_analysis(ac, aero)
+        w = wind_analysis(ac, aero, perf, stab, vn, gr)
+        w.pop("animations")
+        res["wind"] = w
+        res["warnings"] = res["warnings"] + [f"Ветер: {x}" for x in w["warnings"]]
     if "tail" in mods:
         from .tail_arm import tail_analysis
         res["tail"] = tail_analysis(ac, aero, vn)

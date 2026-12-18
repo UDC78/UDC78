@@ -80,6 +80,39 @@ def cmd_analyze(a):
     return 0
 
 
+def cmd_wind(a):
+    from .analysis import run_analysis
+    from .model import Aircraft
+    from .report import write_report
+    ac = Aircraft.load(a.aircraft)
+    res = run_analysis(ac, ["aero", "performance", "loads", "stability", "ground", "wind"])
+    out = Path(a.output)
+    out.mkdir(parents=True, exist_ok=True)
+    write_report(res, out / "report.html")
+    w = res["wind"]
+    print(f"=== {ac.name}: ветер, порывы, турбулентность ===")
+    for r in w["vertical_gust"]["rows"]:
+        print(f"  Порыв {r['Ude_ms']:.1f} м/с на {r['speed']} ({r['V_kt']:.0f} kt): Δn = {r['dn_peak']:.2f} "
+              f"(Пратт {r['dn_pratt']:.2f}), α до {r['alpha_peak_deg']:.1f}°, подброс {r['dh_max_m']:.1f} м")
+    lg, sh, cw, pk = w["lateral_gust"], w["wind_shear"], w["crosswind"], w["parked"]
+    print(f"  Боковой порыв: β до {lg['beta_peak_deg']:.1f}°, крен до {lg['phi_peak_deg']:.1f}°")
+    print(f"  Сдвиг ветра на заходе: Vmin = {sh['V_min_over_VS0']:.2f}·VS0, потеря высоты {sh['h_loss_m']:.0f} м")
+    for t in w["turbulence"]:
+        print(f"  Турбулентность {t['intensity']:9s} ({t['condition']}): СКО Δn {t['n_rms']:.3f}, "
+              f"крен до {t['phi_peak_deg']:.1f}° — {t['ride']}")
+    print(f"  Боковой ветер: предел {cw['limit_ms']:.1f} м/с ({cw['limit_reason']}), нужно ≥ {cw['required_ms']:.1f}")
+    print(f"  Стоянка: отрыв при {pk['wind_lift_empty_ms']:.0f} м/с, опрокидывание при {pk['wind_overturn_ms']:.0f} м/с, "
+          f"швартовка при ветре > {pk['tie_down_above_ms']:.0f} м/с")
+    for x in w["warnings"]:
+        print("  !", x)
+    if not a.no_viewer:
+        from .viewer import write_viewer
+        write_viewer(ac, out / "viewer.html", n_lines=40)
+        print(f"\n3D-анимация (режим «Ветер»): {out / 'viewer.html'}")
+    print(f"Отчёт: {out / 'report.html'}")
+    return 0
+
+
 def cmd_flow(a):
     from .mesh import save_obj, save_stl
     from .model import Aircraft
@@ -485,13 +518,19 @@ def main(argv=None):
     s.add_argument("aircraft")
     s.set_defaults(func=cmd_check)
 
-    s = sub.add_parser("flow", help="3D-обтекание: давление на элементах, линии тока, интерактивный просмотр")
+    s = sub.add_parser("flow", help="3D-просмотр: давление, линии тока, сечения течения, МКЭ крыла, анимация ветра")
     s.add_argument("aircraft")
     s.add_argument("-o", "--output", default="flow")
     s.add_argument("--alpha", type=float, nargs="+", help="углы атаки, ° (по умолчанию крейсерский и +6°)")
     s.add_argument("--mach", type=float, help="число Маха (по умолчанию крейсерское)")
     s.add_argument("--lines", type=int, default=70, help="число линий тока")
     s.set_defaults(func=cmd_flow)
+
+    s = sub.add_parser("wind", help="ветер, порывы, сдвиг ветра, турбулентность, боковой ветер (+ 3D-анимация)")
+    s.add_argument("aircraft")
+    s.add_argument("-o", "--output", default="wind")
+    s.add_argument("--no-viewer", action="store_true")
+    s.set_defaults(func=cmd_wind)
 
     s = sub.add_parser("model-info", help="геометрические характеристики 3D-модели STL/OBJ")
     s.add_argument("file")

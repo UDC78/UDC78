@@ -124,6 +124,18 @@ SPEC = [
     ("Пиростарт", "Вероятность успеха (нижняя граница 95 %)", "pyro.monte_carlo.probability_low95", "", 1),
     ("Пиростарт", "Зона падения корпуса / опасная зона струи",
      ("pyro.safety_zone.recommended_zone_m", "pyro.checks.jet_zone.length_m"), "м", 1),
+    ("Ветер и турбулентность", "Δn в порыве на VC: расчёт / формула Пратта",
+     ("wind.vertical_gust.rows.1.dn_peak", "wind.vertical_gust.rows.1.dn_pratt"), "", 1),
+    ("Ветер и турбулентность", "Крен / скольжение в боковом порыве на VC",
+     ("wind.lateral_gust.phi_peak_deg", "wind.lateral_gust.beta_peak_deg"), "°", 1),
+    ("Ветер и турбулентность", "Сдвиг ветра на заходе: Vmin/VS0 / потеря высоты",
+     ("wind.wind_shear.V_min_over_VS0", "wind.wind_shear.h_loss_m"), "— / м", 1),
+    ("Ветер и турбулентность", "СКО Δn: умеренная турбулентность, заход / крейсер",
+     ("wind.turbulence.1.n_rms", "wind.turbulence.4.n_rms"), "", 1),
+    ("Ветер и турбулентность", "Предельный боковой ветер на посадке / требуемый 0.2·VS0",
+     ("wind.crosswind.limit_ms", "wind.crosswind.required_ms"), "м/с", 1),
+    ("Ветер и турбулентность", "Стоянка: ветер отрыва / опрокидывания (пустой)",
+     ("wind.parked.wind_lift_empty_ms", "wind.parked.wind_overturn_ms"), "м/с", 1),
 ]
 
 

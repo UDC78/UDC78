@@ -145,14 +145,15 @@ class App:
         ttk.Button(g, text="▶ Полный расчёт всех параметров", command=self.run_analyze).pack(side="left")
         ttk.Checkbutton(g, text="быстрый пиростарт (40 испытаний)", variable=self.quick).pack(side="left", padx=10)
         ttk.Label(g, text="аэродинамика, профиль, ЛТХ, сваливание, V-n, МКЭ, флаттер, усталость, "
-                          "устойчивость, ЭДСУ, винт, шасси, пиростарт", wraplength=420,
+                          "устойчивость, ЭДСУ, ветер и порывы, винт, шасси, пиростарт", wraplength=420,
                   foreground="#555").pack(side="left", padx=10)
 
         g = ttk.LabelFrame(f, text="Отдельные расчёты", padding=8)
         g.pack(fill="x", pady=8)
-        ttk.Button(g, text="3D-обтекание и давление", command=self.run_flow).grid(row=0, column=0, sticky="we")
+        ttk.Button(g, text="3D: CFD, МКЭ, ветер", command=self.run_flow).grid(row=0, column=0, sticky="we")
         ttk.Button(g, text="Экспорт в ANSYS", command=self.run_ansys).grid(row=0, column=1, sticky="we", padx=6)
         ttk.Button(g, text="Проверить исходные данные", command=self.run_check).grid(row=0, column=2, sticky="we")
+        ttk.Button(g, text="Ветер и порывы", command=self.run_wind).grid(row=0, column=3, sticky="we", padx=6)
         ttk.Label(g, text="Подбор диаметра винта, цель:").grid(row=1, column=0, sticky="w", pady=(8, 0))
         self.goal = ttk.Combobox(g, state="readonly", values=list(GOALS), width=26)
         self.goal.set(next(iter(GOALS)))
@@ -309,6 +310,12 @@ class App:
         if (ac := self._ac()):
             out = self._out("flow")
             self.run(["flow", ac, "-o", str(out)], "3D-обтекание", lambda: open_path(out / "viewer.html"))
+
+    def run_wind(self):
+        if (ac := self._ac()):
+            out = self._out("wind")
+            self.run(["wind", ac, "-o", str(out)], "Ветер, порывы, турбулентность",
+                     lambda: (open_path(out / "report.html"), open_path(out / "viewer.html")))
 
     def run_ansys(self):
         if (ac := self._ac()):

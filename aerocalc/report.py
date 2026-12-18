@@ -271,6 +271,7 @@ def build_html(r: dict) -> str:
     s.extend(_sec_tail(r))
     s.extend(_sec_ground(r))
     s.extend(_sec_dynamics(r))
+    s.extend(_sec_wind(r))
     s.extend(_sec_launch(r))
     s.extend(_sec_pyro(r))
 
@@ -545,6 +546,64 @@ def _sec_ground(r):
          f"{g['touchdown_attitude_deg']:.1f}°.</p>"]
     s.append(_table([[c["name"], _ok(c["ok"], "да", "НЕТ"), c["value"]] for c in g["checks"]],
                     ["Проверка", "Выполнена", "Значение"]))
+    return s
+
+
+def _sec_wind(r):
+    w = r.get("wind")
+    if not w:
+        return []
+    vg = w["vertical_gust"]
+    s = ["<h2>Ветер, порывы и турбулентность</h2>",
+         "<p>Линейная модель динамики полёта в возмущённой атмосфере. Дискретные порывы 1−cos и сдвиг ветра — "
+         "рули зажаты; турбулентность (Драйден, MIL-F-8785C) — с удержанием тангажа и крена пилотом. "
+         "Нестационарный подъём при входе в порыв — функция Кюсснера. 3D-анимация реакции самолёта — "
+         "в <code>viewer.html</code>, режим «Ветер и порывы».</p>",
+         f"<h3>Вертикальный порыв 1−cos (H = {vg['H_reg_m']:.1f} м, μg = {vg['mu_g']:.1f}, Kg = {vg['K_g']:.3f})</h3>"]
+    s.append(_table([[x["speed"], x["V_kt"], x["Ude_ms"], x["dn_peak"], x["dn_pratt"], x["ratio"], x["alpha_peak_deg"],
+                      x["theta_peak_deg"], x["dh_max_m"]] for x in vg["rows"]],
+                    ["Скорость", "V, kt EAS", "Ude, м/с", "Δn расчёт", "Δn Пратт", "отношение", "α пик, °",
+                     "θ пик, °", "подброс, м"]))
+    s.append(f"<p>Наибольшая перегрузка на VC при длине порыва H = {vg['worst_H_m']:.1f} м: Δn = {vg['worst_dn']:.2f}.</p>")
+    lg = w["lateral_gust"]
+    s.append("<h3>Боковой порыв 1−cos на VC</h3>")
+    s.append(_table([["Скольжение пик, °", lg["beta_peak_deg"]], ["Крен пик, °", lg["phi_peak_deg"]],
+                     ["Боковая перегрузка пик", lg["ny_peak"]], ["Нагрузка на ВО пик, Н", lg["vtail_load_peak_N"]],
+                     ["Изменение курса через 6 с, °", lg["psi_final_deg"]]], ["Параметр", "Значение"]))
+    sh = w["wind_shear"]
+    s.append("<h3>Сдвиг ветра на заходе на посадку</h3>")
+    s.append(_table([["Скорость захода, kt (1.3·VS0)", sh["V_app_kt"]],
+                     ["Потеря встречного ветра / нисходящий поток, м/с", f"{sh['headwind_loss_ms']:.0f} / {sh['downdraft_ms']:.0f}"],
+                     ["Минимальная скорость, kt / доля VS0", f"{sh['V_min_kt']:.1f} / {sh['V_min_over_VS0']:.2f}"],
+                     ["Потеря высоты за 40 с без действий пилота, м", sh["h_loss_m"]]], ["Параметр", "Значение"]))
+    s.append("<h3>Непрерывная турбулентность</h3>")
+    s.append(_table([[x["condition"], x["intensity"], x["sigma_w_ms"], x["n_rms"], x["n_peak"], x["phi_peak_deg"],
+                      x["theta_rms_deg"], x["V_rms_kt"], x["ride"]] for x in w["turbulence"]],
+                    ["Режим", "Интенсивность", "σw, м/с", "СКО Δn", "пик Δn", "крен пик, °", "СКО θ, °",
+                     "СКО V, kt", "Оценка"]))
+    cw = w["crosswind"]
+    s.append("<h3>Боковой ветер на посадке</h3>")
+    s.append(_table([["Скорость захода, kt", cw["V_app_kt"]],
+                     ["Предельный боковой ветер (скольжение), м/с / kt", f"{cw['limit_ms']:.1f} / {cw['limit_ms'] / 0.5144:.0f}"],
+                     ["Ограничивает", cw["limit_reason"]],
+                     ["Требование CS-23.233: ≥ 0.2·VS0, м/с", cw["required_ms"]],
+                     ["Выполнено", _ok(cw["ok"])]], ["Параметр", "Значение"]))
+    s.append(_table([[q["crosswind_ms"], q["crab_deg"], q["aileron_deg"], q["rudder_deg"], q["bank_deg"], _ok(q["ok"], "да", "нет")]
+                     for q in cw["rows"] if q["crosswind_ms"] in (0, 3, 5, 7, 10, 12, 15, 20)],
+                    ["Ветер, м/с", "Снос, °", "Элероны, °", "Руль напр., °", "Крен, °", "Допустимо"]))
+    pk = w["parked"]
+    s.append("<h3>Стоянка в ветер и влияние ветра на взлёт и посадку</h3>")
+    s.append(_table([["Ветер, при котором пустой самолёт отрывается (спереди), м/с", pk["wind_lift_empty_ms"]],
+                     ["Ветер опрокидывания вбок (пустой), м/с", pk["wind_overturn_ms"]],
+                     ["Швартовка обязательна при среднем ветре выше, м/с", pk["tie_down_above_ms"]]],
+                    ["Параметр", "Значение"]))
+    s.append(_table([[q["wind_ms"], q["takeoff_roll_m"], q["takeoff_50ft_m"], q["landing_m"]] for q in w["field"]],
+                    ["Ветер, м/с (+встр.)", "Разбег, м", "Взлёт до 15 м, м", "Посадка с 15 м, м"]))
+    s.append(_table([[q["wind_ms"], q["ground_speed_kt"], q["range_factor"]] for q in w["range_factor"]],
+                    ["Встречный ветер, м/с", "Путевая скорость, kt", "Доля дальности"]))
+    s.append(_figs(r, "wind"))
+    for n_ in w["warnings"]:
+        s.append(f"<div class='warn'>{html.escape(n_)}</div>")
     return s
 
 

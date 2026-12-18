@@ -700,11 +700,87 @@ def launch_sensitivity(r):
     return fig
 
 
+def wind_gusts(r):
+    w = r["wind"]
+    vg, lg, sh = w["vertical_gust"], w["lateral_gust"], w["wind_shear"]
+    fig, axs = plt.subplots(2, 2, figsize=(9.6, 6.4))
+    fig.suptitle("Порывы и сдвиг ветра (рули зажаты)", x=0.01, ha="left", fontsize=10, fontweight="bold")
+    s_ = vg["series_VC"]
+    ax = axs[0, 0]
+    ax.plot(s_["t"], s_["dn"], label="Δn")
+    ax.plot(s_["t"], np.array(s_["wg"]) / max(max(s_["wg"]), 1e-6) * max(s_["dn"]), "--", color="0.6",
+            label="порыв (норм.)")
+    ax.axhline(next(x["dn_pratt"] for x in vg["rows"] if x["speed"] == "VC"), color="C3", lw=0.8, ls=":",
+               label="Пратт")
+    ax.set_xlabel("t, с"); ax.set_ylabel("Δn"); ax.set_title("Вертикальный порыв на VC", fontsize=9)
+    ax2 = ax.twinx()
+    ax2.plot(s_["t"], s_["theta_deg"], color="C2", lw=1, label="θ, °")
+    ax2.set_ylabel("θ, °", color="C2")
+    ax.legend(fontsize=7, loc="upper right")
+    ax = axs[0, 1]
+    H = [x["H_m"] for x in vg["tuning"]]
+    ax.semilogx(H, [x["dn_peak"] for x in vg["tuning"]], "o-")
+    ax.axvline(vg["H_reg_m"], color="C3", ls=":", label=f"норм. H = {vg['H_reg_m']:.1f} м")
+    ax.set_xlabel("градиентное расстояние H, м"); ax.set_ylabel("Δn пик")
+    ax.set_title("Влияние длины порыва (VC, 15.2 м/с)", fontsize=9); ax.legend(fontsize=7)
+    ax = axs[1, 0]
+    s_ = lg["series"]
+    for k, lab in (("beta_deg", "β"), ("phi_deg", "φ"), ("psi_deg", "ψ")):
+        ax.plot(s_["t"], s_[k], label=lab + ", °")
+    ax.set_xlabel("t, с"); ax.set_title("Боковой порыв на VC", fontsize=9); ax.legend(fontsize=7)
+    ax = axs[1, 1]
+    s_ = sh["series"]
+    ax.plot(s_["t"], s_["V_kt"], label="V, kt")
+    ax.axhline(sh["VS0_kt"], color="C3", ls=":", label="VS0")
+    ax.set_xlabel("t, с"); ax.set_ylabel("V, kt")
+    ax2 = ax.twinx()
+    ax2.plot(s_["t"], s_["dh_m"], color="C2", label="Δh, м")
+    ax2.set_ylabel("Δh, м", color="C2")
+    ax.set_title(f"Сдвиг ветра на заходе: −{sh['headwind_loss_ms']:.0f} м/с, ↓{sh['downdraft_ms']:.0f} м/с",
+                 fontsize=9)
+    ax.legend(fontsize=7, loc="lower right")
+    fig.tight_layout()
+    return fig
+
+
+def wind_ground(r):
+    w = r["wind"]
+    fig, axs = plt.subplots(1, 3, figsize=(11, 3.6))
+    cw = w["crosswind"]
+    ax = axs[0]
+    x = [q["crosswind_ms"] for q in cw["rows"]]
+    for k, lab in (("rudder_deg", "руль направления"), ("aileron_deg", "элероны"), ("bank_deg", "крен")):
+        ax.plot(x, [q[k] for q in cw["rows"]], label=lab)
+    ax.axvline(cw["limit_ms"], color="C3", ls=":", label=f"предел {cw['limit_ms']:.1f} м/с")
+    ax.axvline(cw["required_ms"], color="0.5", ls="--", label="0.2·VS0")
+    ax.set_xlabel("боковой ветер, м/с"); ax.set_ylabel("°"); ax.set_title("Скольжение на посадке", fontsize=9)
+    ax.legend(fontsize=7)
+    ax = axs[1]
+    f = w["field"]
+    ax.plot([q["wind_ms"] for q in f], [q["takeoff_50ft_m"] for q in f], "o-", label="взлёт до 15 м")
+    ax.plot([q["wind_ms"] for q in f], [q["landing_m"] for q in f], "s-", label="посадка с 15 м")
+    ax.set_xlabel("ветер, м/с (+ встречный, − попутный)"); ax.set_ylabel("м")
+    ax.set_title("Взлётная и посадочная дистанции", fontsize=9); ax.legend(fontsize=7)
+    ax = axs[2]
+    t = w["turbulence"]
+    lv = list(dict.fromkeys(q["intensity"] for q in t))
+    conds = list(dict.fromkeys(q["condition"] for q in t))
+    xx = np.arange(len(lv))
+    for i, c in enumerate(conds):
+        ax.bar(xx + 0.38 * i, [next(q["n_rms"] for q in t if q["condition"] == c and q["intensity"] == l_) for l_ in lv],
+               0.36, label=c)
+    ax.set_xticks(xx + 0.19, lv); ax.set_ylabel("СКО Δn")
+    ax.set_title("Турбулентность (Драйден)", fontsize=9); ax.legend(fontsize=7)
+    fig.tight_layout()
+    return fig
+
+
 ALL = [("flow", airfoil_flow), ("flow", pressure_map), ("flow", spanwise_load), ("airfoil", airfoil_viscous), ("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
        ("stall", spanwise_stall), ("performance", thrust_curves), ("performance", envelope),
        ("performance", climb), ("performance", payload_range), ("loads", vn),
        ("structures", wing_structure), ("structures", modes), ("propulsion", engine_deck), ("maneuver", ps_map), ("maneuver", doghouse),
        ("design", constraint), ("design", mission), ("design", weights), ("flutter", flutter_vg),
        ("fatigue", crack), ("dynamics", roots), ("dynamics", dyn_responses), ("dynamics", departure),
+       ("wind", wind_gusts), ("wind", wind_ground),
        ("tail", tail_study), ("prop_sizing", prop_sizing), ("launch", launch_history), ("launch", launch_trajectory),
        ("launch", launch_sensitivity)]

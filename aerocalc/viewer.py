@@ -86,8 +86,11 @@ def viewer_payload(ac, flow: dict, max_faces_visual: int = 60000) -> dict:
             if len(p) < 2:
                 continue
             lines.append({"p": _b64(p, "<f4"), "s": _b64(sl["speed"], "<f4"), "n": len(p)})
-        cases.append({"alpha": c["alpha_deg"], "mach": c["mach"], "CL": c["CL_lattice"],
-                      "CL_wing": c["CL_wing"], "CL_htail": c["CL_htail"], "cp": cps, "lines": lines})
+        cd = {"alpha": c["alpha_deg"], "mach": c["mach"], "CL": c["CL_lattice"],
+              "CL_wing": c["CL_wing"], "CL_htail": c["CL_htail"], "cp": cps, "lines": lines}
+        if "slices" in c:
+            cd["slices"] = _slices_payload(c["slices"])
+        cases.append(cd)
     allcp = np.concatenate(allcp) if allcp else np.zeros(1)
     lo = float(min(np.percentile(allcp, 2.0), -0.2))        # без выбросов у кромок обечаек
     hi = float(max(np.percentile(allcp, 99.7), 0.2))
@@ -105,6 +108,60 @@ def viewer_payload(ac, flow: dict, max_faces_visual: int = 60000) -> dict:
             "cp_range": [lo, hi], "design": design_payload(ac, fm.aero),
             "info": {"S": pf.S, "b": pf.b, "mac": pf.mac, "airfoil": ac.wing.airfoil,
                      "certification": ac.operations.certification}}
+
+
+def _slices_payload(sl: dict) -> dict:
+    secs = [{**{k: v for k, v in x.items() if k not in ("cp", "speed")},
+             "cp": _b64(x["cp"], "<f4"), "speed": _b64(x["speed"], "<f4")} for x in sl["sections"]]
+    cross = [{**{k: v for k, v in x.items() if k not in ("vy", "vz")},
+              "vy": _b64(x["vy"], "<f4"), "vz": _b64(x["vz"], "<f4")} for x in sl["cross"]]
+    return {"sections": secs, "cross": cross}
+
+
+def fem_payload(ac, aero) -> dict | None:
+    """Результаты балочной МКЭ крыла для визуализации: прогиб, закрутка, напряжения, запасы, формы колебаний."""
+    from .loads import vn_diagram
+    from .performance import Performance
+    from .structures import wing_fem
+    try:
+        vn = vn_diagram(ac, aero, Performance(ac, aero))
+        f = wing_fem(ac, aero, vn)
+    except (ValueError, np.linalg.LinAlgError, ZeroDivisionError) as e:      # pragma: no cover
+        return {"error": str(e)}
+    mat = ac.structure.material
+    r = lambda a, n=5: np.round(np.asarray(a, float), n).tolist()
+    return {"y": r(f["section"]["y_m"]), "x_ea": r(f["section"]["x_ea_m"]), "material": f["material"],
+            "sigma_ult": mat.sigma_ult / 1e6, "sigma_yield": mat.sigma_yield / 1e6, "sf": ac.structure.safety_factor,
+            "status": f["status"], "n_dof": f["n_dof"],
+            "cases": [{"name": c["name"], "n": c["n"], "w": r(c["deflection_m"]), "tw": r(c["twist_deg"]),
+                       "vm": r(c["von_mises_MPa"], 3), "ms": r(np.clip(c["ms_ultimate"], -1, 5), 4),
+                       "mb": r(np.asarray(c["bending_Nm"]) / 1e3, 4),
+                       "tip": c["tip_deflection_m"], "tip_tw": c["tip_twist_deg"], "vm_max": c["max_von_mises_MPa"],
+                       "ms_min": c["min_ms_ultimate"]} for c in f["cases"]],
+            "modes": [{"f": m["freq_hz"], "type": m["type"], "w": r(m["w"]), "phi": r(m["phi"])}
+                      for m in f["modes"]]}
+
+
+def wind_payload(ac, aero) -> dict | None:
+    """Сценарии ветра для анимации (порывы, сдвиг ветра, турбулентность, боковой ветер)."""
+    from .ground import ground_analysis
+    from .loads import vn_diagram
+    from .performance import Performance
+    from .stability import static_stability
+    from .wind import wind_analysis
+    perf = Performance(ac, aero)
+    vn = vn_diagram(ac, aero, perf)
+    gr = ground_analysis(ac, aero) if ac.gear.type != "none" else None
+    w = wind_analysis(ac, aero, perf, static_stability(ac, aero), vn, gr)
+    pf = aero.pf
+    cg = pf.x_le_mac + 0.5 * (ac.mass.cg_fwd + ac.mass.cg_aft) * pf.mac
+    return {"cg_x": cg, "anims": w["animations"],
+            "summary": {"crosswind_limit_ms": w["crosswind"]["limit_ms"],
+                        "crosswind_reason": w["crosswind"]["limit_reason"],
+                        "gust_dn_VC": next(x["dn_peak"] for x in w["vertical_gust"]["rows"] if x["speed"] == "VC"),
+                        "shear_vmin_vs0": w["wind_shear"]["V_min_over_VS0"],
+                        "tie_down_ms": w["parked"]["tie_down_above_ms"]},
+            "warnings": w["warnings"]}
 
 
 def design_payload(ac, aero) -> dict:
@@ -142,9 +199,18 @@ def build_viewer_html(payload: dict) -> str:
             .replace("__DATA__", data))
 
 
-def write_viewer(ac, path: str | Path, aero=None, alphas=None, mach=None, n_lines=70) -> dict:
-    flow = flow_analysis(ac, aero, alphas, mach, True, n_lines)
+def write_viewer(ac, path: str | Path, aero=None, alphas=None, mach=None, n_lines=70, extras=True) -> dict:
+    """extras — сечения поля течения, МКЭ крыла и сценарии ветра."""
+    flow = flow_analysis(ac, aero, alphas, mach, True, n_lines, slices=extras)
     payload = viewer_payload(ac, flow)
+    if extras:
+        aero_ = flow["model"].aero
+        payload["fem"] = fem_payload(ac, aero_)
+        try:
+            payload["wind"] = wind_payload(ac, aero_)
+        except (ValueError, np.linalg.LinAlgError, ZeroDivisionError) as e:   # pragma: no cover
+            payload["wind"] = None
+            payload["warnings"] = payload["warnings"] + [f"Сценарии ветра не рассчитаны: {e}"]
     Path(path).write_text(build_viewer_html(payload), encoding="utf-8")
     return {"path": str(path), "cases": [{"alpha_deg": c["alpha_deg"], "CL": c["CL_lattice"]}
                                          for c in flow["cases"]], "warnings": flow["warnings"],
@@ -180,13 +246,23 @@ background:rgba(20,28,42,.7);padding:6px 10px;border-radius:8px}
 .sl{display:grid;grid-template-columns:1fr 60px;gap:0 6px;align-items:center;margin:4px 0}
 .sl input[type=range]{grid-column:1/3;width:100%}.sl b{text-align:right;font-weight:600}
 .bad{color:#ff7a7a}.okc{color:#7ee0a1}.note{color:#93a1b8;font-size:11px;margin-top:4px}
+#hud{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;display:none;width:640px;height:190px;
+background:rgba(20,28,42,.92);border:1px solid #2a3850;border-radius:10px}
+#modeui .kv{margin-top:6px}
 #nogl{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:16px}
 </style></head><body>
 <canvas id="gl"></canvas><div id="nogl">Браузер не поддерживает WebGL — откройте файл в Chrome, Edge, Firefox или Safari.</div>
 <div id="panel">
  <h1 id="ttl"></h1><div class="sub">Обтекание и распределение давления · AeroCalc</div>
  <div id="warns"></div>
- <h2>Режим</h2>
+ <h2>Вид расчёта</h2>
+ <select id="mode" style="width:100%"><option value="cfd">CFD: давление на поверхности и линии тока</option>
+  <option value="slices">CFD: поле течения в сечениях и концевые вихри</option>
+  <option value="fem">МКЭ: деформации и напряжения крыла</option>
+  <option value="modes">МКЭ: собственные формы колебаний</option>
+  <option value="wind">Ветер: порывы, турбулентность, боковой ветер</option></select>
+ <div id="modeui"></div>
+ <h2>Режим (угол атаки)</h2>
  <div class="row"><select id="case"></select></div>
  <div class="kv" id="caseinfo" style="margin-top:6px"></div>
  <h2>Слои</h2>
@@ -209,13 +285,14 @@ background:rgba(20,28,42,.7);padding:6px 10px;border-radius:8px}
  <div class="row"><button data-v="iso">Изометрия</button><button data-v="top">Сверху</button>
   <button data-v="side">Сбоку</button><button data-v="front">Спереди</button><button id="shot">PNG</button></div>
 </div>
+<canvas id="hud" width="640" height="190"></canvas>
 <div id="help">ЛКМ — вращение · ПКМ/Shift — сдвиг · колесо — масштаб</div>
 <div id="legend"><b id="legt">Коэффициент давления Cp</b><canvas id="leg" width="220" height="14"></canvas>
  <div style="display:flex;justify-content:space-between" id="legl"></div>
  <div style="color:#93a1b8;margin-top:4px" id="legn">синий — разрежение, красный — торможение</div>
- <div style="margin-top:8px"><b>Скорость в линиях тока V/V∞</b></div>
+ <div id="slegw"><div style="margin-top:8px"><b>Скорость в линиях тока V/V∞</b></div>
  <div style="height:10px;border-radius:2px;margin-top:4px;background:linear-gradient(90deg,#40bfff,#8cff8c,#ffd940)"></div>
- <div style="display:flex;justify-content:space-between" id="sleg"></div></div>
+ <div style="display:flex;justify-content:space-between" id="sleg"></div></div></div>
 <script>
 "use strict";
 const D = __DATA__;
@@ -240,14 +317,25 @@ function norm(a){const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]
 const V_MESH=`attribute vec3 p;attribute vec3 n;attribute float s;uniform mat4 mvp;
 varying vec3 vn;varying float vs;varying vec3 vp;void main(){vn=n;vs=s;vp=p;gl_Position=mvp*vec4(p,1.);}`;
 const F_MESH=`precision highp float;varying vec3 vn;varying float vs;varying vec3 vp;uniform int mode;uniform vec3 col;
-uniform vec2 rng;uniform vec3 ld;uniform vec3 eye;uniform float cy;
+uniform vec2 rng;uniform vec3 ld;uniform vec3 eye;uniform float cy;uniform int flt;uniform float op;
 vec3 cmap(float t){t=clamp(t,0.,1.);
  vec3 c0=vec3(.10,.22,.62),c1=vec3(.27,.55,.93),c2=vec3(.93,.94,.95),c3=vec3(.96,.55,.32),c4=vec3(.70,.08,.12);
  if(t<.25)return mix(c0,c1,t*4.);if(t<.5)return mix(c1,c2,(t-.25)*4.);if(t<.75)return mix(c2,c3,(t-.5)*4.);return mix(c3,c4,(t-.75)*4.);}
-void main(){if(vp.y<cy)discard;vec3 N=normalize(vn);vec3 V=normalize(eye-vp);if(dot(N,V)<0.)N=-N;
+vec3 turbo(float t){t=clamp(t,0.,1.);return clamp(vec3(.13572138+t*(4.6153926+t*(-42.66032258+t*(132.13108234+t*(-152.94239396+t*59.28637943)))),
+ .09140261+t*(2.19418839+t*(4.84296658+t*(-14.18503333+t*(4.27729857+t*2.82956604)))),
+ .1066733+t*(12.64194608+t*(-60.58204836+t*(110.36276771+t*(-89.90310912+t*27.34824973))))),0.,1.);}
+void main(){if(vp.y<cy||vs<-90.)discard;vec3 N=normalize(vn);vec3 V=normalize(eye-vp);if(dot(N,V)<0.)N=-N;
  float df=.38+.62*max(dot(N,normalize(ld)),0.);float sp=pow(max(dot(N,normalize(normalize(ld)+V)),0.),40.)*.25;
  vec3 c=col;if(mode==1){float t=vs<0.?.5*(1.-vs/rng.x):.5+.5*vs/rng.y;c=cmap(t);}
- gl_FragColor=vec4(c*df+sp,1.);}`;
+ else if(mode==2){c=turbo((vs-rng.x)/(rng.y-rng.x));}
+ if(flt==1)gl_FragColor=vec4(c,op);else gl_FragColor=vec4(c*df+sp,op);}`;
+const F_FLAT=`precision mediump float;uniform vec4 col;void main(){gl_FragColor=col;}`;
+const V_PART=`attribute vec3 p;attribute float s;uniform mat4 mvp;uniform float ps;varying float vs;void main(){vs=s;gl_Position=mvp*vec4(p,1.);gl_PointSize=ps;}`;
+const F_PART=`precision mediump float;varying float vs;
+vec3 turbo(float t){t=clamp(t,0.,1.);return clamp(vec3(.13572138+t*(4.6153926+t*(-42.66032258+t*(132.13108234+t*(-152.94239396+t*59.28637943)))),
+ .09140261+t*(2.19418839+t*(4.84296658+t*(-14.18503333+t*(4.27729857+t*2.82956604)))),
+ .1066733+t*(12.64194608+t*(-60.58204836+t*(110.36276771+t*(-89.90310912+t*27.34824973))))),0.,1.);}
+void main(){if(length(gl_PointCoord-.5)>.5)discard;gl_FragColor=vec4(turbo(.12+.88*clamp(vs,0.,1.)),.75);}`;
 const V_LINE=`attribute vec3 p;attribute float a;attribute float s;uniform mat4 mvp;uniform float ps;varying float va;varying float vs;varying float vy;
 void main(){va=a;vs=s;vy=p.y;gl_Position=mvp*vec4(p,1.);gl_PointSize=ps;}`;
 const F_LINE=`precision highp float;varying float va;varying float vs;varying float vy;uniform float t;uniform int anim;uniform vec2 sr;uniform float cy;uniform float ps;
@@ -260,7 +348,7 @@ const F_WIRE=`precision mediump float;varying float vy;uniform float cy;void mai
 function prog(vs,fs){const p=gl.createProgram();for(const [t,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
  const sh=gl.createShader(t);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(sh);gl.attachShader(p,sh);}
  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw gl.getProgramInfoLog(p);return p;}
-const PM=prog(V_MESH,F_MESH),PL=prog(V_LINE,F_LINE),PW=prog(V_WIRE,F_WIRE);
+const PM=prog(V_MESH,F_MESH),PL=prog(V_LINE,F_LINE),PW=prog(V_WIRE,F_WIRE),PA=prog(V_WIRE,F_FLAT),PP=prog(V_PART,F_PART);
 function buf(data,target=gl.ARRAY_BUFFER){const b=gl.createBuffer();gl.bindBuffer(target,b);gl.bufferData(target,data,gl.STATIC_DRAW);return b;}
 function attr(p,name,b,size){const l=gl.getAttribLocation(p,name);if(l<0)return;gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,size,gl.FLOAT,false,0,0);}
 function off(p,name){const l=gl.getAttribLocation(p,name);if(l>=0)gl.disableVertexAttribArray(l);}
@@ -436,28 +524,201 @@ $("#file").onchange=async e=>{const fl=e.target.files[0];if(!fl)return;const nam
  for(let i=0;i<P.length;i+=3)for(let k=0;k<3;k++)P[i+k]=P[i+k]*s+off[k];
  const m=addMesh({name,kind:"visual",kind_ru:"загружена",user:true},P,I,null);m.user=true;meshList();e.target.value="";};
 $("#shot").onclick=()=>{const a=document.createElement("a");a.download="aerocalc_flow.png";a.href=cv.toDataURL("image/png");a.click();};
+// ---------- режимы: сечения CFD, МКЭ, формы колебаний, ветер
+const MODE={v:"cfd"};
+const WING=meshes.filter(m=>m.kind==="wing"&&!m.user);
+const FEM=D.fem&&!D.fem.error?D.fem:null, WIND=D.wind||null;
+function lerp(xs,ys,x){const n=xs.length;if(x<=xs[0])return ys[0];if(x>=xs[n-1])return ys[n-1];let lo=0,hi=n-1;
+ while(hi-lo>1){const m=(lo+hi)>>1;if(xs[m]<=x)lo=m;else hi=m;}const t=(x-xs[lo])/(xs[hi]-xs[lo]);return ys[lo]+(ys[hi]-ys[lo])*t;}
+function turboJS(t){t=Math.min(Math.max(t,0),1);const P=(a)=>a.reduceRight((s,c)=>s*t+c,0);
+ return [P([.13572138,4.6153926,-42.66032258,132.13108234,-152.94239396,59.28637943]),P([.09140261,2.19418839,4.84296658,-14.18503333,4.27729857,2.82956604]),
+  P([.1066733,12.64194608,-60.58204836,110.36276771,-89.90310912,27.34824973])].map(v=>Math.round(255*Math.min(Math.max(v,0),1)));}
+function setLegend(title,lo,hi,seq,note,mid){const c=$("#leg"),x=c.getContext("2d");x.clearRect(0,0,220,14);
+ if(seq){for(let i=0;i<220;i++){const [r,g,b]=turboJS(i/219);x.fillStyle=`rgb(${r},${g},${b})`;x.fillRect(i,0,1,14);}}
+ else{const g=x.createLinearGradient(0,0,220,0);[[0,"#1a389e"],[.25,"#458ced"],[.5,"#eef0f2"],[.75,"#f58c52"],[1,"#b3141f"]].forEach(([o,cc])=>g.addColorStop(o,cc));x.fillStyle=g;x.fillRect(0,0,220,14);}
+ $("#legt").textContent=title;const f=v=>Math.abs(v)>=100?v.toFixed(0):Math.abs(v)>=10?v.toFixed(1):v.toFixed(2);
+ $("#legl").innerHTML=`<span>${f(lo)}</span><span>${mid!=null?f(mid):""}</span><span>${f(hi)}</span>`;$("#legn").textContent=note||"";}
+function cpLegend(){const [a,b]=D.cp_range;setLegend("Коэффициент давления Cp",a,b,false,"синий — разрежение, красный — торможение",0);}
+function setScal(m,arr){gl.bindBuffer(gl.ARRAY_BUFFER,m.sb);gl.bufferData(gl.ARRAY_BUFFER,arr,gl.DYNAMIC_DRAW);}
+function restoreWing(){for(const m of WING){setPos(m,m.P0.slice());}setCase(ci);}
+
+// ---- сечения поля течения
+let SL={objs:[],arrows:null,ci:-1};
+function gridMesh(nx,nz,fn,vals){const P=new Float32Array(nx*nz*3),I=[];for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const p=fn(i,j);P.set(p,(j*nx+i)*3);}
+ for(let j=0;j<nz-1;j++)for(let i=0;i<nx-1;i++){const a=j*nx+i;I.push(a,a+1,a+nx,a+1,a+nx+1,a+nx);}
+ const I32=new Uint32Array(I),N=new Float32Array(P.length);for(let k=1;k<N.length;k+=3)N[k]=1;
+ return{pb:buf(P),nb:buf(N),ib:buf(I32,gl.ELEMENT_ARRAY_BUFFER),n:I32.length,sb:buf(vals),vals};}
+function buildSlices(){for(const o of SL.objs){gl.deleteBuffer(o.pb);gl.deleteBuffer(o.nb);gl.deleteBuffer(o.ib);gl.deleteBuffer(o.sb);}
+ SL.objs=[];if(SL.arrows){gl.deleteBuffer(SL.arrows.b);SL.arrows=null;}
+ const c=D.cases[ci];if(!c.slices)return;SL.ci=ci;const v=$("#slvar").value;
+ c.slices.sections.forEach((s,k)=>{if(!$("#sec"+k).checked)return;const vals=dec(v==="cp"?s.cp:s.speed,Float32Array);
+  for(const sgn of [1,-1]){const o=gridMesh(s.nx,s.nz,(i,j)=>{const X=s.x0+(s.x1-s.x0)*i/(s.nx-1),Z=s.z0+(s.z1-s.z0)*j/(s.nz-1);
+   return[s.x_le+X*s.chord,sgn*s.y,s.z+Z*s.chord];},vals);o.kind="sec";SL.objs.push(o);}});
+ const segs=[];c.slices.cross.forEach((s,k)=>{if(!$("#crs"+k).checked)return;const vy=dec(s.vy,Float32Array),vz=dec(s.vz,Float32Array);
+  const vals=new Float32Array(vz.length);let mx=1e-6;for(let i=0;i<vz.length;i++){vals[i]=v==="cp"?vz[i]:Math.hypot(vy[i],vz[i]);mx=Math.max(mx,Math.hypot(vy[i],vz[i]));}
+  const o=gridMesh(s.ny,s.nz,(i,j)=>[s.x,s.y0+(s.y1-s.y0)*i/(s.ny-1),s.z0+(s.z1-s.z0)*j/(s.nz-1)],vals);o.kind="cross";o.mx=mx;SL.objs.push(o);
+  const dy=(s.y1-s.y0)/(s.ny-1),k2=3*dy/Math.min(mx,0.08);
+  for(let j=0;j<s.nz;j+=2)for(let i=0;i<s.ny;i+=2){const q=j*s.ny+i,y=s.y0+dy*i,z=s.z0+(s.z1-s.z0)*j/(s.nz-1);
+   const ay=vy[q]*k2,az=vz[q]*k2;if(Math.hypot(ay,az)<dy*0.15)continue;segs.push(s.x,y,z,s.x,y+ay,z+az);
+   const L=Math.hypot(ay,az),ux=ay/L,uz=az/L,h=Math.min(L*.35,dy*.8);segs.push(s.x,y+ay,z+az,s.x,y+ay-h*(ux*.9-uz*.45),z+az-h*(uz*.9+ux*.45));}});
+ if(segs.length)SL.arrows={b:buf(new Float32Array(segs)),n:segs.length/3};
+ if(v==="cp")setLegend("Сечения: Cp;  плоскости: скос потока w/V∞",-1.5,1,false,"2D панельный метод в сечениях (с толщиной профиля); за крылом — вихревая решётка",0);
+ else setLegend("Скорость V/V∞ (плоскости: поперечная)",0,1.6,true,"стрелки — поперечное течение (концевые вихри, скос)",0.8);}
+function uiSlices(){const c=D.cases[ci];if(!c.slices){$("#modeui").innerHTML="<div class='note'>Сечения не рассчитаны (aerocalc flow … без них).</div>";return;}
+ let h=`<div class="row" style="margin-top:6px">Величина <select id="slvar"><option value="cp">Cp / скос потока</option><option value="v">V/V∞</option></select></div><div class="note">Продольные сечения крыла (по полуразмаху):</div>`;
+ c.slices.sections.forEach((s,k)=>{h+=`<label><input type="checkbox" id="sec${k}" ${k==1||k==3?"checked":""}> η = ${s.eta.toFixed(2)} (y = ${s.y.toFixed(2)} м, cl = ${s.cl.toFixed(2)}, α = ${s.alpha_local_deg.toFixed(1)}°)</label>`;});
+ h+=`<div class="note">Поперечные плоскости (концевые вихри):</div>`;
+ c.slices.cross.forEach((s,k)=>{h+=`<label><input type="checkbox" id="crs${k}" ${k==0?"checked":""}> ${s.name} (x = ${s.x.toFixed(2)} м)</label>`;});
+ h+=`<label><input type="checkbox" id="slac" checked> Самолёт полупрозрачный</label>`;
+ $("#modeui").innerHTML=h;$("#modeui").querySelectorAll("input,select").forEach(e=>e.onchange=buildSlices);buildSlices();}
+
+// ---- МКЭ: деформации и напряжения
+const FE={k:1,phase:0,anim:false};
+function femScale(){if(!FEM)return 1;const c=FEM.cases[+($("#fcase")||{value:0}).value]||FEM.cases[0];return Math.max(1,Math.round(0.07*D.info.b/Math.max(Math.abs(c.tip),1e-4)));}
+function deformWing(w,tw,k,scal){for(const m of WING){const P0=m.P0,P=new Float32Array(P0.length),S=new Float32Array(P0.length/3);
+  for(let i=0;i<P0.length;i+=3){const y=Math.abs(P0[i+1]),ww=lerp(FEM.y,w,y)*k,th=lerp(FEM.y,tw,y)*k*Math.PI/180,xe=lerp(FEM.y,FEM.x_ea,y);
+   P[i]=P0[i];P[i+1]=P0[i+1];P[i+2]=P0[i+2]+ww-(P0[i]-xe)*th;S[i/3]=scal?lerp(FEM.y,scal,y):Math.abs(ww);}
+  setPos(m,P);setScal(m,S);m.hasCp=true;}}
+function femUpdate(){if(!FEM)return;const c=FEM.cases[+$("#fcase").value],v=$("#fvar").value;FE.k=+$("#fk").value;
+ const amp=FE.anim?0.5*(1-Math.cos(FE.phase)):1;const arr=v==="vm"?c.vm:v==="ms"?c.ms:v==="mb"?c.mb:c.w.map(Math.abs);
+ deformWing(c.w,c.tw,FE.k*amp,arr);let lo=0,hi=Math.max(...arr);
+ if(v==="ms"){lo=Math.min(...arr);hi=Math.min(Math.max(...arr),3);}
+ FE.rng=[lo,hi];$("#fkv").textContent="×"+FE.k;
+ const ttl={vm:"Напряжения по Мизесу, МПа",ms:"Запас прочности (разрушающая нагрузка)",mb:"Изгибающий момент, кН·м",w:"Прогиб, м"}[v];
+ setLegend(ttl,lo,hi,true,v==="ms"?"красный — меньший запас; < 0 — прочность не обеспечена":`σв = ${FEM.sigma_ult.toFixed(0)} МПа, f = ${FEM.sf}`);}
+function uiFem(){if(!FEM){$("#modeui").innerHTML="<div class='note'>МКЭ крыла не рассчитан.</div>";return;}
+ let h=`<div class="row" style="margin-top:6px"><select id="fcase">${FEM.cases.map((c,i)=>`<option value="${i}">${c.name}, n = ${c.n.toFixed(2)}</option>`).join("")}</select></div>
+ <div class="row" style="margin-top:4px">Цвет <select id="fvar"><option value="vm">напряжения Мизеса</option><option value="ms">запас прочности</option><option value="mb">изгибающий момент</option><option value="w">прогиб</option></select></div>
+ <div class="sl"><span>Масштаб деформаций</span><b id="fkv"></b><input type="range" id="fk" min="1" max="60" step="1" value="${femScale()}"></div>
+ <label><input type="checkbox" id="fan"> Анимация нагружения 0 → n</label><div class="kv" id="finfo"></div>`;
+ $("#modeui").innerHTML=h;const upd=()=>{FE.anim=$("#fan").checked;femUpdate();const c=FEM.cases[+$("#fcase").value];
+  $("#finfo").innerHTML=`<span>Материал</span><span>${FEM.material}</span><span>Прогиб конца</span><span>${c.tip.toFixed(3)} м</span>
+  <span>Закрутка конца</span><span>${c.tip_tw.toFixed(2)}°</span><span>σ Мизеса max</span><span>${c.vm_max.toFixed(0)} МПа</span>
+  <span>Мин. запас прочности</span><span class="${c.ms_min<0?"bad":"okc"}">${c.ms_min.toFixed(2)}</span><span>Итог</span><span class="${FEM.status.includes("ОБЕСП")?"okc":"bad"}">${FEM.status}</span>
+  <span>Степеней свободы</span><span>${FEM.n_dof}</span>`;};
+ $("#modeui").querySelectorAll("input,select").forEach(e=>e.oninput=e.onchange=upd);
+ $("#fcase").onchange=()=>{$("#fk").value=femScale();upd();};upd();}
+function uiModes(){if(!FEM){$("#modeui").innerHTML="<div class='note'>МКЭ крыла не рассчитан.</div>";return;}
+ $("#modeui").innerHTML=`<div class="row" style="margin-top:6px"><select id="mmode">${FEM.modes.map((m,i)=>`<option value="${i}">${i+1}: ${m.f.toFixed(2)} Гц — ${m.type}</option>`).join("")}</select></div>
+ <div class="sl"><span>Амплитуда (доля размаха)</span><b id="mav"></b><input type="range" id="mamp" min="0.01" max="0.15" step="0.005" value="0.06"></div>
+ <div class="note">Анимация замедлена до ~1 Гц; цвет — амплитуда перемещений. Формы нормированы (max = 1).</div>`;
+ $("#modeui").querySelectorAll("input,select").forEach(e=>e.oninput=e.onchange=()=>{$("#mav").textContent=(+$("#mamp").value).toFixed(3);});
+ $("#mav").textContent="0.060";setLegend("Амплитуда формы колебаний",0,1,true,"синий — узлы, красный — пучности");}
+function modesUpdate(t){const m=FEM.modes[+$("#mmode").value],s=Math.sin(2*Math.PI*t*0.9);
+ const mw=Math.max(...m.w.map(Math.abs),1e-9),mp=Math.max(...m.phi.map(Math.abs),1e-9);
+ const k=m.type==="кручение"?(+$("#mamp").value/0.06)*8*Math.PI/180/mp:(+$("#mamp").value)*D.info.b/2/mw;
+ const w=m.w.map(v=>v*k*s),tw=m.phi.map(v=>v*k*s*180/Math.PI);
+ const amp=m.type==="кручение"?m.phi.map(v=>Math.abs(v)/mp):m.w.map(v=>Math.abs(v)/mw);
+ deformWing(w,tw,1,amp);}
+
+// ---- ветер
+const WD={i:0,t:0,play:true,sp:.25,parts:null};
+function uiWind(){if(!WIND){$("#modeui").innerHTML="<div class='note'>Сценарии ветра не рассчитаны.</div>";return;}
+ const s=WIND.summary;
+ $("#modeui").innerHTML=`<div class="row" style="margin-top:6px"><select id="wsc" style="max-width:100%">${WIND.anims.map((a,i)=>`<option value="${i}">${a.name}</option>`).join("")}</select></div>
+ <div class="row" style="margin-top:6px"><button id="wpl">❚❚ Пауза</button><button id="wrs">⟲ Сначала</button></div>
+ <div class="sl"><span>Замедление</span><b id="wspv"></b><input type="range" id="wsp" min="0.05" max="1" step="0.05" value="0.25"></div>
+ <label><input type="checkbox" id="wpt" checked> Частицы воздуха (цвет — сила порыва)</label>
+ <label><input type="checkbox" id="whud" checked> Графики</label>
+ <div class="note" id="winfo"></div>
+ <div class="kv"><span>Δn в порыве на VC</span><span>${s.gust_dn_VC.toFixed(2)}</span><span>Сдвиг ветра: Vmin/VS0</span><span class="${s.shear_vmin_vs0<1.05?"bad":"okc"}">${s.shear_vmin_vs0.toFixed(2)}</span>
+ <span>Предельный боковой ветер</span><span>${s.crosswind_limit_ms.toFixed(1)} м/с (${s.crosswind_reason})</span><span>Швартовка при ветре &gt;</span><span>${s.tie_down_ms.toFixed(1)} м/с</span></div>`;
+ const sel=()=>{WD.i=+$("#wsc").value;WD.t=0;const a=WIND.anims[WD.i];$("#winfo").textContent=(a.info?a.info+". ":"")+`V = ${(a.V/0.5144).toFixed(0)} kt. Движение по линейной модели динамики; самолёт показан относительно невозмущённой траектории.`;initParts();};
+ $("#wsc").onchange=sel;$("#wpl").onclick=()=>{WD.play=!WD.play;$("#wpl").textContent=WD.play?"❚❚ Пауза":"▶ Пуск";};
+ $("#wrs").onclick=()=>{WD.t=0;initParts();};$("#wsp").oninput=()=>{WD.sp=+$("#wsp").value;$("#wspv").textContent="×"+WD.sp.toFixed(2);};
+ $("#wspv").textContent="×0.25";sel();setLegend("Порыв |w| относительно максимума",0,1,true,"частицы окрашены по силе порыва");}
+function series(a,k,t){return lerp(a.t,a[k],t);}
+function initParts(){const N=2200,P=new Float32Array(N*3),S=new Float32Array(N);const L=hi[0]-lo[0],b=D.info.b;
+ WD.box=[lo[0]-0.8*L,hi[0]+1.6*L,-0.75*b,0.75*b,ctr[2]-0.45*b,ctr[2]+0.45*b];const B=WD.box;
+ for(let i=0;i<N;i++){P[i*3]=B[0]+(B[1]-B[0])*Math.random();P[i*3+1]=B[2]+(B[3]-B[2])*Math.random();P[i*3+2]=B[4]+(B[5]-B[4])*Math.random();}
+ if(WD.parts){gl.deleteBuffer(WD.parts.pb);gl.deleteBuffer(WD.parts.sb);}
+ WD.parts={P,S,N,pb:buf(P),sb:buf(S)};}
+function stepParts(a,dt){const p=WD.parts,B=WD.box,V=a.V,cg=WIND.cg_x;let gm=1e-6;for(const k of ["wg","vg","ug"])for(const v of a[k])gm=Math.max(gm,Math.abs(v));
+ const tmax=a.t[a.t.length-1];
+ for(let i=0;i<p.N;i++){const x=p.P[i*3],te=WD.t-(x-cg)/V;const inside=te>=0&&te<=tmax;
+  const wg=inside?series(a,"wg",te):0,vg=inside||a.wind?series(a,"vg",Math.min(Math.max(te,0),tmax)):0,ug=inside?series(a,"ug",te):0;
+  p.P[i*3]+=(V-ug)*dt;p.P[i*3+1]+=vg*dt;p.P[i*3+2]+=wg*dt;p.S[i]=Math.hypot(wg,vg,ug)/gm;
+  if(p.P[i*3]>B[1]||p.P[i*3+1]<B[2]-2||p.P[i*3+1]>B[3]+2||p.P[i*3+2]<B[4]-2||p.P[i*3+2]>B[5]+2){
+   p.P[i*3]=B[0]+Math.random()*0.15*(B[1]-B[0]);p.P[i*3+1]=B[2]+(B[3]-B[2])*Math.random();p.P[i*3+2]=B[4]+(B[5]-B[4])*Math.random();}}
+ gl.bindBuffer(gl.ARRAY_BUFFER,p.pb);gl.bufferData(gl.ARRAY_BUFFER,p.P,gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,p.sb);gl.bufferData(gl.ARRAY_BUFFER,p.S,gl.DYNAMIC_DRAW);}
+function windModel(a){const d2r=Math.PI/180,th=series(a,"theta",WD.t)*d2r,ph=series(a,"phi",WD.t)*d2r,ps=series(a,"psi",WD.t)*d2r;
+ const dh=series(a,"dh",WD.t),dy=series(a,"dy",WD.t),xc=WIND.cg_x,zc=ctr[2];
+ // оси: x — к хвосту, y — вправо, z — вверх. Крен (+ правое крыло вниз), тангаж (+ нос вверх), рыскание (+ нос вправо)
+ const Rx=[1,0,0,0,Math.cos(ph),-Math.sin(ph),0,Math.sin(ph),Math.cos(ph)];
+ const Ry=[Math.cos(th),0,Math.sin(th),0,1,0,-Math.sin(th),0,Math.cos(th)];
+ const Rz=[Math.cos(ps),Math.sin(ps),0,-Math.sin(ps),Math.cos(ps),0,0,0,1];
+ const mm=(A,B)=>{const o=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++){let s=0;for(let k=0;k<3;k++)s+=A[i*3+k]*B[k*3+j];o.push(s);}return o;};
+ const R=mm(Rz,mm(Ry,Rx));const t=[xc+0,dy,zc+dh];const c=[xc,0,zc];
+ const tx=t.map((v,i)=>v-(R[i*3]*c[0]+R[i*3+1]*c[1]+R[i*3+2]*c[2]));
+ return{M:new Float32Array([R[0],R[3],R[6],0,R[1],R[4],R[7],0,R[2],R[5],R[8],0,tx[0],tx[1],tx[2],1]),R,t:tx};}
+function invPt(W,p){const q=[p[0]-W.t[0],p[1]-W.t[1],p[2]-W.t[2]],R=W.R;return[R[0]*q[0]+R[3]*q[1]+R[6]*q[2],R[1]*q[0]+R[4]*q[1]+R[7]*q[2],R[2]*q[0]+R[5]*q[1]+R[8]*q[2]];}
+function invDir(W,d){const R=W.R;return[R[0]*d[0]+R[3]*d[1]+R[6]*d[2],R[1]*d[0]+R[4]*d[1]+R[7]*d[2],R[2]*d[0]+R[5]*d[1]+R[8]*d[2]];}
+function drawHud(a){const c=$("#hud"),x=c.getContext("2d"),W=c.width,H=c.height;x.clearRect(0,0,W,H);
+ const t=a.t,T=t[t.length-1],L=46,R=W-46,top=26,bot=H-24,X=v=>L+(R-L)*v/T;
+ const keys=[["n","Δn","#ffb347",0],["theta","θ, °","#7ee0a1",1],["phi","φ, °","#7fb8ff",1],["psi","ψ, °","#d39bff",1],["beta","β, °","#ff7a9a",1],["dh","Δh, м","#e7ecf3",2]];
+ const used=keys.filter(k=>a[k[0]].some(v=>Math.abs(v)>1e-3));
+ const rng=[0,1,2].map(g=>{let m=1e-6;for(const k of used)if(k[3]===g)for(const v of a[k[0]])m=Math.max(m,Math.abs(v));return m;});
+ x.strokeStyle="#33445f";x.lineWidth=1;x.beginPath();x.moveTo(L,(top+bot)/2);x.lineTo(R,(top+bot)/2);x.stroke();
+ x.font="11px Segoe UI,Arial";let lx=L;
+ for(const k of used){const m=rng[k[3]];x.strokeStyle=k[2];x.lineWidth=1.5;x.beginPath();
+  for(let i=0;i<t.length;i++){const yy=(top+bot)/2-(bot-top)/2*a[k[0]][i]/m;i?x.lineTo(X(t[i]),yy):x.moveTo(X(t[i]),yy);}x.stroke();
+  const val=series(a,k[0],WD.t);x.fillStyle=k[2];const lab=`${k[1]} ${val.toFixed(2)}`;x.fillText(lab,lx,16);lx+=x.measureText(lab).width+14;}
+ x.strokeStyle="#fff";x.beginPath();x.moveTo(X(WD.t),top);x.lineTo(X(WD.t),bot);x.stroke();
+ x.fillStyle="#93a1b8";x.fillText(`t = ${WD.t.toFixed(2)} с из ${T.toFixed(1)}`,L,H-8);x.fillText("шкалы: Δn / углы / высота нормированы по максимуму",R-260,H-8);}
+
+$("#mode").onchange=()=>{const old=MODE.v;MODE.v=$("#mode").value;
+ if(old==="fem"||old==="modes")restoreWing();
+ $("#hud").style.display="none";$("#modeui").innerHTML="";$("#slegw").style.display=MODE.v==="cfd"?"block":"none";
+ if(MODE.v==="cfd")cpLegend();else if(MODE.v==="slices")uiSlices();else if(MODE.v==="fem")uiFem();else if(MODE.v==="modes")uiModes();else if(MODE.v==="wind")uiWind();};
+$("#case").addEventListener("change",()=>{if(MODE.v==="slices")uiSlices();if(MODE.v==="fem"||MODE.v==="modes")for(const m of WING)m.hasCp=true;});
+
 // ---------- отрисовка
 function resize(){const r=window.devicePixelRatio||1,w=cv.clientWidth*r|0,h=cv.clientHeight*r|0;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}gl.viewport(0,0,cv.width,cv.height);}
-const t0=performance.now();
-function frame(){resize();gl.clearColor(.06,.086,.137,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);
- const e=eyePos(),mvp=M4.mul(M4.persp(.75,cv.width/cv.height,R0*.01,R0*30),M4.look(e,tgt,[0,0,1]));
- const half=$("#mirror").checked,useCp=$("#cp").checked,t=(performance.now()-t0)/1000;
- const cy=half?-1e-3:-1e9;
- gl.useProgram(PM);gl.uniformMatrix4fv(gl.getUniformLocation(PM,"mvp"),false,mvp);
- gl.uniform3fv(gl.getUniformLocation(PM,"ld"),[-.4,-.5,.8]);gl.uniform3fv(gl.getUniformLocation(PM,"eye"),e);
- gl.uniform1f(gl.getUniformLocation(PM,"cy"),cy);gl.uniform2fv(gl.getUniformLocation(PM,"rng"),[Math.min(D.cp_range[0],-.05),Math.max(D.cp_range[1],.05)]);
+const t0=performance.now();let tPrev=t0;
+function drawMeshes(mvp,e,ld,cy,mf){gl.useProgram(PM);gl.uniformMatrix4fv(gl.getUniformLocation(PM,"mvp"),false,mvp);
+ gl.uniform3fv(gl.getUniformLocation(PM,"ld"),ld);gl.uniform3fv(gl.getUniformLocation(PM,"eye"),e);
+ gl.uniform1f(gl.getUniformLocation(PM,"cy"),cy);gl.uniform1i(gl.getUniformLocation(PM,"flt"),0);
  gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);
- for(const m of meshes){if(!m.visible)continue;
+ for(const m of meshes){if(!m.visible)continue;const md=mf(m);
+  gl.uniform1f(gl.getUniformLocation(PM,"op"),md.op);
+  gl.uniform2fv(gl.getUniformLocation(PM,"rng"),md.rng||[Math.min(D.cp_range[0],-.05),Math.max(D.cp_range[1],.05)]);
   attr(PM,"p",m.pb,3);attr(PM,"n",m.nb,3);attr(PM,"s",m.sb,1);
-  gl.uniform1i(gl.getUniformLocation(PM,"mode"),useCp&&m.hasCp?1:0);gl.uniform3fv(gl.getUniformLocation(PM,"col"),PALETTE[m.kind]||PALETTE.visual);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ib);
-  gl.drawElements(gl.TRIANGLES,m.n,gl.UNSIGNED_INT,0);}
- off(PM,"s");gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.uniform1i(gl.getUniformLocation(PM,"mode"),md.mode);gl.uniform3fv(gl.getUniformLocation(PM,"col"),PALETTE[m.kind]||PALETTE.visual);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ib);gl.drawElements(gl.TRIANGLES,m.n,gl.UNSIGNED_INT,0);}
+ off(PM,"s");gl.disable(gl.POLYGON_OFFSET_FILL);}
+function frame(){resize();const now=performance.now(),dtr=Math.min((now-tPrev)/1000,0.05);tPrev=now;
+ gl.clearColor(.06,.086,.137,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);
+ const e=eyePos(),VP=M4.mul(M4.persp(.75,cv.width/cv.height,R0*.01,R0*30),M4.look(e,tgt,[0,0,1]));
+ const half=$("#mirror").checked,useCp=$("#cp").checked,t=(now-t0)/1000,mode=MODE.v;
+ const cy=half?-1e-3:-1e9;let mvp=VP,eM=e,ldM=[-.4,-.5,.8];
+ let a=null,Wm=null;
+ if(mode==="wind"&&WIND){a=WIND.anims[WD.i];if(WD.play){WD.t+=dtr*WD.sp;if(WD.t>a.t[a.t.length-1]){WD.t=0;}}
+  Wm=windModel(a);mvp=M4.mul(VP,Wm.M);eM=invPt(Wm,e);ldM=invDir(Wm,ldM);
+  if(WD.play&&$("#wpt").checked)stepParts(a,dtr*WD.sp);}
+ if(mode==="fem"&&FEM&&FE.anim){FE.phase+=dtr*1.6;femUpdate();}
+ if(mode==="modes"&&FEM)modesUpdate(t);
+ const transp=mode==="slices"&&$("#slac")&&$("#slac").checked;
+ if(transp){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);}
+ // плоскости сечений рисуем до полупрозрачного самолёта
+ if(mode==="slices"&&SL.objs.length){gl.useProgram(PM);gl.uniformMatrix4fv(gl.getUniformLocation(PM,"mvp"),false,VP);
+  gl.uniform1i(gl.getUniformLocation(PM,"flt"),1);gl.uniform1f(gl.getUniformLocation(PM,"op"),0.93);gl.uniform1f(gl.getUniformLocation(PM,"cy"),-1e9);
+  const v=$("#slvar").value;
+  for(const o of SL.objs){let md=1,rg=[-1.5,1];if(o.kind==="cross"){if(v==="cp"){rg=[-o.mx,o.mx];}else{md=2;rg=[0,o.mx];}}else if(v!=="cp"){md=2;rg=[0,1.6];}
+   gl.uniform1i(gl.getUniformLocation(PM,"mode"),md);gl.uniform2fv(gl.getUniformLocation(PM,"rng"),rg);
+   attr(PM,"p",o.pb,3);attr(PM,"n",o.nb,3);attr(PM,"s",o.sb,1);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,o.ib);gl.drawElements(gl.TRIANGLES,o.n,gl.UNSIGNED_INT,0);}
+  if(SL.arrows){gl.useProgram(PA);gl.uniformMatrix4fv(gl.getUniformLocation(PA,"mvp"),false,VP);gl.uniform1f(gl.getUniformLocation(PA,"cy"),-1e9);
+   gl.uniform4fv(gl.getUniformLocation(PA,"col"),[1,1,1,.9]);attr(PA,"p",SL.arrows.b,3);gl.drawArrays(gl.LINES,0,SL.arrows.n);}}
+ drawMeshes(mvp,eM,ldM,cy,m=>{
+  if(mode==="cfd")return{mode:useCp&&m.hasCp?1:0,op:1};
+  if(mode==="slices")return{mode:useCp&&m.hasCp&&!transp?1:0,op:transp?0.28:1};
+  if((mode==="fem"||mode==="modes")&&FEM&&m.kind==="wing"&&!m.user)return{mode:2,op:1,rng:mode==="fem"?FE.rng:[0,1]};
+  return{mode:0,op:1};});
+ if(transp)gl.disable(gl.BLEND);
  if($("#wire").checked){gl.useProgram(PW);gl.uniformMatrix4fv(gl.getUniformLocation(PW,"mvp"),false,mvp);gl.uniform1f(gl.getUniformLocation(PW,"cy"),cy);
   gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
   for(const m of meshes){if(!m.visible)continue;if(!m.eb){const E=edges(m.I);m.eb=buf(E,gl.ELEMENT_ARRAY_BUFFER);m.ne=E.length;}
    attr(PW,"p",m.pb,3);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.eb);gl.drawElements(gl.LINES,m.ne,gl.UNSIGNED_INT,0);}gl.disable(gl.BLEND);}
- if($("#lines").checked){gl.useProgram(PL);gl.uniformMatrix4fv(gl.getUniformLocation(PL,"mvp"),false,mvp);
+ if(mode==="cfd"&&$("#lines").checked){gl.useProgram(PL);gl.uniformMatrix4fv(gl.getUniformLocation(PL,"mvp"),false,mvp);
   gl.uniform1f(gl.getUniformLocation(PL,"t"),t);gl.uniform1i(gl.getUniformLocation(PL,"anim"),$("#anim").checked?1:0);
   gl.uniform2fv(gl.getUniformLocation(PL,"sr"),sRange);gl.uniform1f(gl.getUniformLocation(PL,"cy"),cy);
   gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
@@ -466,6 +727,17 @@ function frame(){resize();gl.clearColor(.06,.086,.137,1);gl.clear(gl.COLOR_BUFFE
   if($("#anim").checked){gl.uniform1f(pl,3.5*(window.devicePixelRatio||1));
    for(const L of lineSets){attr(PL,"p",L.pb,3);attr(PL,"a",L.ab,1);attr(PL,"s",L.sb,1);gl.drawArrays(gl.POINTS,0,L.n);}}
   off(PL,"a");off(PL,"s");gl.depthMask(true);gl.disable(gl.BLEND);}
+ if(mode==="wind"&&a){if($("#wpt").checked&&WD.parts){gl.useProgram(PP);gl.uniformMatrix4fv(gl.getUniformLocation(PP,"mvp"),false,VP);
+   gl.uniform1f(gl.getUniformLocation(PP,"ps"),3.6*(window.devicePixelRatio||1));gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+   attr(PP,"p",WD.parts.pb,3);attr(PP,"s",WD.parts.sb,1);gl.drawArrays(gl.POINTS,0,WD.parts.N);off(PP,"s");gl.depthMask(true);gl.disable(gl.BLEND);}
+  if(a.wind){const L=hi[0]-lo[0],x0=lo[0]-1.5*L,x1=hi[0]+2.5*L,zg=lo[2]-0.6*(hi[2]-lo[2])-0.5,step=L/2,off=(WD.t*a.V)%step,g=[];
+   g.push(x0,0,zg,x1,0,zg);for(let x=x0+off;x<x1;x+=step)g.push(x,-0.35*D.info.b,zg,x,0.35*D.info.b,zg);
+   for(const yy of [-0.35,0.35])g.push(x0,yy*D.info.b,zg,x1,yy*D.info.b,zg);
+   if(!WD.gb)WD.gb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,WD.gb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(g),gl.DYNAMIC_DRAW);
+   gl.useProgram(PA);gl.uniformMatrix4fv(gl.getUniformLocation(PA,"mvp"),false,VP);gl.uniform1f(gl.getUniformLocation(PA,"cy"),-1e9);
+   gl.uniform4fv(gl.getUniformLocation(PA,"col"),[.95,.85,.4,.8]);attr(PA,"p",WD.gb,3);gl.drawArrays(gl.LINES,0,g.length/3);}
+  const hud=$("#hud");hud.style.display=$("#whud").checked?"block":"none";if($("#whud").checked)drawHud(a);}
  requestAnimationFrame(frame);}
+cpLegend();
 setCase(0);requestAnimationFrame(frame);
 </script></body></html>"""
