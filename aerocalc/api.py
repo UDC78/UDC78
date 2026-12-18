@@ -1,0 +1,131 @@
+"""REST API (только стандартная библиотека) для интеграции с CRM/ERP/веб-порталом.
+
+Эндпоинты:
+  GET  /health
+  GET  /api/examples                      — список шаблонов самолётов
+  POST /api/analyze[?format=html]         — тело: JSON самолёта → результаты/отчёт
+  GET  /api/projects                      — список проектов
+  POST /api/projects                      — {"name", "client", "template"|"aircraft"}
+  GET  /api/projects/<id>                 — карточка проекта
+  POST /api/projects/<id>/run             — выполнить расчёт
+  POST /api/projects/<id>/status          — {"status": "..."}
+  GET  /api/projects/<id>/report          — HTML-отчёт последнего расчёта
+Авторизация: если задана переменная AEROCALC_API_KEY, требуется заголовок X-API-Key.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import __version__, projects
+from .analysis import run_analysis
+from .model import Aircraft
+from .report import build_html
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+MAX_BODY = 2 * 1024 * 1024
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"AeroCalc/{__version__}"
+    root = None
+
+    def log_message(self, fmt, *args):  # компактный лог
+        print(f"[api] {self.address_string()} {fmt % args}")
+
+    # ---------------------------------------------------------------- утилиты
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body if isinstance(body, bytes) else (
+            body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode())
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _auth(self) -> bool:
+        key = os.environ.get("AEROCALC_API_KEY")
+        if not key:
+            return True
+        if hmac.compare_digest(self.headers.get("X-API-Key", ""), key):
+            return True
+        self._send(401, {"error": "требуется корректный X-API-Key"})
+        return False
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length", 0))
+        if n > MAX_BODY:
+            raise ValueError("слишком большой запрос")
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def _route(self, method):
+        if not self._auth():
+            return
+        u = urlparse(self.path)
+        parts = [p for p in u.path.split("/") if p]
+        q = parse_qs(u.query)
+        try:
+            if method == "GET" and parts == ["health"]:
+                return self._send(200, {"status": "ok", "version": __version__})
+            if method == "GET" and parts == ["api", "examples"]:
+                return self._send(200, sorted(p.stem for p in EXAMPLES.glob("*.json")))
+            if method == "POST" and parts == ["api", "analyze"]:
+                ac = Aircraft.from_dict(self._body())
+                res = run_analysis(ac)
+                if q.get("format", [""])[0] == "html":
+                    return self._send(200, build_html(res), "text/html; charset=utf-8")
+                return self._send(200, res)
+            if parts[:2] == ["api", "projects"]:
+                if len(parts) == 2 and method == "GET":
+                    return self._send(200, projects.list_projects(self.root))
+                if len(parts) == 2 and method == "POST":
+                    b = self._body()
+                    tpl = b.get("template")
+                    if tpl:
+                        tpl = EXAMPLES / f"{Path(tpl).stem}.json"
+                    meta = projects.create_project(b["name"], b.get("client", ""), tpl,
+                                                   b.get("aircraft"), self.root)
+                    return self._send(201, meta)
+                pid = parts[2]
+                if len(parts) == 3 and method == "GET":
+                    return self._send(200, projects.load_project(pid, self.root))
+                if parts[3:] == ["run"] and method == "POST":
+                    return self._send(200, projects.run_project(pid, self.root))
+                if parts[3:] == ["status"] and method == "POST":
+                    return self._send(200, projects.set_status(pid, self._body()["status"], self.root))
+                if parts[3:] == ["report"] and method == "GET":
+                    d = projects.latest_run_dir(pid, self.root)
+                    if d is None:
+                        return self._send(404, {"error": "расчётов ещё нет"})
+                    return self._send(200, (d / "report.html").read_bytes(), "text/html; charset=utf-8")
+            return self._send(404, {"error": "не найдено"})
+        except FileNotFoundError as e:
+            return self._send(404, {"error": str(e)})
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+            return self._send(400, {"error": f"некорректные данные: {e}"})
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            return self._send(500, {"error": str(e)})
+
+    def do_GET(self):
+        self._route("GET")
+
+    def do_POST(self):
+        self._route("POST")
+
+
+def serve(host="127.0.0.1", port=8000, root=None):
+    Handler.root = root
+    srv = ThreadingHTTPServer((host, port), Handler)
+    print(f"AeroCalc API {__version__}: http://{host}:{port}  (Ctrl+C — остановка)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()

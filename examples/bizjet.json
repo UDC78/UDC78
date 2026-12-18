@@ -1,0 +1,147 @@
+{
+  "name": "AC-700 Business Jet (демонстрационный)",
+  "description": "Среднеразмерный бизнес-джет: 2 ТРДД на фюзеляже, Т-образное оперение, 9 пассажиров",
+  "wing": {
+    "area": 48.0,
+    "span": 16.6,
+    "taper": 0.32,
+    "sweep_c4_deg": 25.0,
+    "dihedral_deg": 2.5,
+    "twist_tip_deg": -3.0,
+    "incidence_deg": 2.0,
+    "thickness_ratio": 0.11,
+    "airfoil": "2411",
+    "airfoil_clmax": 1.65,
+    "korn_factor": 0.95,
+    "x_le_root": 6.8,
+    "exposed_fraction": 0.85,
+    "takeoff": {
+      "dCLmax": 0.45,
+      "dCD0": 0.012,
+      "dalpha0_deg": -3.0
+    },
+    "landing": {
+      "dCLmax": 0.9,
+      "dCD0": 0.055,
+      "dalpha0_deg": -7.0
+    }
+  },
+  "htail": {
+    "area": 11.0,
+    "arm": 8.0,
+    "aspect_ratio": 4.5,
+    "sweep_c4_deg": 30.0,
+    "thickness_ratio": 0.1,
+    "efficiency": 0.95
+  },
+  "vtail": {
+    "area": 9.0,
+    "arm": 7.5,
+    "aspect_ratio": 1.3,
+    "sweep_c4_deg": 40.0,
+    "thickness_ratio": 0.11
+  },
+  "fuselage": {
+    "length": 19.0,
+    "diameter": 2.1,
+    "tail_type": "T"
+  },
+  "nacelles": {
+    "count": 2,
+    "length": 3.4,
+    "diameter": 1.25
+  },
+  "propulsion": {
+    "type": "turbofan",
+    "engines": 2,
+    "thrust_static_N": 31000,
+    "tsfc_per_hour": 0.68,
+    "lapse_exponent": 0.75,
+    "mach_lapse": 0.5,
+    "reverse_thrust_fraction": 0.3
+  },
+  "mass": {
+    "mtow": 17000,
+    "mlw": 15000,
+    "oew": 10000,
+    "max_fuel": 6400,
+    "max_payload": 1500,
+    "seats": 9,
+    "cg_fwd": 0.12,
+    "cg_aft": 0.32
+  },
+  "operations": {
+    "certification": "CS-25",
+    "cruise_mach": 0.78,
+    "cruise_altitude_m": 12500,
+    "mmo": 0.84,
+    "vmo_kt": 320,
+    "field_elevation_m": 0,
+    "runway_mu": 0.02,
+    "brake_mu": 0.4,
+    "wing_height_m": 1.6,
+    "reserve_fuel_fraction": 0.08,
+    "climb_fuel_fraction": 0.03,
+    "misc_drag_fraction": 0.06,
+    "stall_warning_margin": 1.07
+  },
+  "structure": {
+    "material": {
+      "name": "Al 7075-T6",
+      "E": 71700000000.0,
+      "G": 26900000000.0,
+      "nu": 0.33,
+      "rho": 2810,
+      "sigma_ult": 572000000.0,
+      "sigma_yield": 503000000.0
+    },
+    "front_spar": 0.15,
+    "rear_spar": 0.65,
+    "box_height_factor": 0.9,
+    "skin_t_root": 0.0032,
+    "skin_t_tip": 0.0016,
+    "web_t_root": 0.004,
+    "web_t_tip": 0.002,
+    "stringer_factor": 1.6,
+    "stringer_pitch": 0.13,
+    "elastic_axis": 0.4,
+    "wing_mass": 1700,
+    "fuel_span_fraction": 0.75,
+    "point_masses": [],
+    "safety_factor": 1.5,
+    "n_elements": 30,
+    "spar_cap_area_root": 0.0008,
+    "spar_cap_area_tip": 0.0001
+  },
+  "economics": {
+    "currency": "USD",
+    "fuel_price_per_kg": 1.0,
+    "aircraft_price": 20000000,
+    "residual_value_fraction": 0.45,
+    "ownership_years": 10,
+    "annual_flight_hours": 450,
+    "average_stage_hours": 1.8,
+    "crew_cost_per_year": 380000,
+    "maintenance_per_fh": 750,
+    "engine_reserve_per_fh": 320,
+    "fees_per_flight": 900,
+    "insurance_rate": 0.004,
+    "hangar_per_year": 70000,
+    "training_per_year": 60000,
+    "management_per_year": 150000,
+    "loan_fraction": 0.7,
+    "interest_rate": 0.06,
+    "discount_rate": 0.08,
+    "charter_rate_per_hour": 7500,
+    "charter_hours_fraction": 0.6,
+    "load_factor": 0.55
+  },
+  "meta": {
+    "company": "AeroCalc Engineering",
+    "client": "Демо-заказчик",
+    "project": "AC-700 предэскизный проект",
+    "engineer": "Инженер-расчётчик",
+    "revision": "A",
+    "notes": "Демонстрационные данные"
+  }
+}

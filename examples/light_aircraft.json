@@ -1,0 +1,145 @@
+{
+  "name": "AC-100 лёгкий самолёт (демонстрационный)",
+  "description": "Четырёхместный учебно-туристический самолёт с поршневым двигателем, неубираемое шасси",
+  "wing": {
+    "area": 16.2,
+    "span": 11.0,
+    "taper": 0.7,
+    "sweep_c4_deg": 0.0,
+    "dihedral_deg": 1.7,
+    "twist_tip_deg": -3.0,
+    "incidence_deg": 1.5,
+    "thickness_ratio": 0.15,
+    "airfoil": "2415",
+    "airfoil_clmax": 1.55,
+    "korn_factor": 0.87,
+    "x_le_root": 2.2,
+    "exposed_fraction": 0.88,
+    "takeoff": {
+      "dCLmax": 0.3,
+      "dCD0": 0.01,
+      "dalpha0_deg": -2.0
+    },
+    "landing": {
+      "dCLmax": 0.7,
+      "dCD0": 0.04,
+      "dalpha0_deg": -6.0
+    }
+  },
+  "htail": {
+    "area": 3.4,
+    "arm": 4.4,
+    "aspect_ratio": 4.5,
+    "sweep_c4_deg": 0.0,
+    "thickness_ratio": 0.1,
+    "efficiency": 0.9
+  },
+  "vtail": {
+    "area": 1.7,
+    "arm": 4.6,
+    "aspect_ratio": 1.5,
+    "sweep_c4_deg": 35.0,
+    "thickness_ratio": 0.1
+  },
+  "fuselage": {
+    "length": 7.5,
+    "diameter": 1.15,
+    "tail_type": "conventional"
+  },
+  "nacelles": {
+    "count": 0,
+    "length": 0,
+    "diameter": 0
+  },
+  "propulsion": {
+    "type": "propeller",
+    "engines": 1,
+    "power_kW": 120,
+    "prop_efficiency": 0.8,
+    "prop_diameter": 1.9,
+    "bsfc_kg_per_kWh": 0.29
+  },
+  "mass": {
+    "mtow": 1110,
+    "mlw": 1110,
+    "oew": 760,
+    "max_fuel": 145,
+    "max_payload": 340,
+    "seats": 4,
+    "cg_fwd": 0.15,
+    "cg_aft": 0.33
+  },
+  "operations": {
+    "certification": "CS-23",
+    "cruise_tas_kt": 120,
+    "cruise_altitude_m": 2500,
+    "vmo_kt": 129,
+    "field_elevation_m": 0,
+    "runway_mu": 0.04,
+    "brake_mu": 0.35,
+    "wing_height_m": 1.0,
+    "reserve_fuel_fraction": 0.15,
+    "climb_fuel_fraction": 0.04,
+    "misc_drag_fraction": 0.7,
+    "stall_warning_margin": 1.07
+  },
+  "structure": {
+    "material": {
+      "name": "Al 2024-T3",
+      "E": 72400000000.0,
+      "G": 27600000000.0,
+      "nu": 0.33,
+      "rho": 2780,
+      "sigma_ult": 483000000.0,
+      "sigma_yield": 345000000.0
+    },
+    "front_spar": 0.15,
+    "rear_spar": 0.65,
+    "box_height_factor": 0.9,
+    "skin_t_root": 0.0012,
+    "skin_t_tip": 0.0006,
+    "web_t_root": 0.0025,
+    "web_t_tip": 0.001,
+    "stringer_factor": 1.3,
+    "stringer_pitch": 0.07,
+    "elastic_axis": 0.4,
+    "wing_mass": 120,
+    "fuel_span_fraction": 0.5,
+    "point_masses": [],
+    "safety_factor": 1.5,
+    "n_elements": 30,
+    "spar_cap_area_root": 0.0008,
+    "spar_cap_area_tip": 6e-05
+  },
+  "economics": {
+    "currency": "USD",
+    "fuel_price_per_kg": 2.6,
+    "aircraft_price": 480000,
+    "residual_value_fraction": 0.55,
+    "ownership_years": 10,
+    "annual_flight_hours": 350,
+    "average_stage_hours": 1.2,
+    "crew_cost_per_year": 0,
+    "maintenance_per_fh": 55,
+    "engine_reserve_per_fh": 28,
+    "fees_per_flight": 35,
+    "insurance_rate": 0.015,
+    "hangar_per_year": 6500,
+    "training_per_year": 2500,
+    "management_per_year": 0,
+    "loan_fraction": 0.5,
+    "interest_rate": 0.07,
+    "discount_rate": 0.08,
+    "charter_rate_per_hour": 320,
+    "charter_hours_fraction": 0.7,
+    "load_factor": 0.6
+  },
+  "meta": {
+    "company": "AeroCalc Engineering",
+    "client": "Аэроклуб (демо)",
+    "project": "AC-100 модернизация",
+    "engineer": "Инженер-расчётчик",
+    "revision": "A",
+    "notes": "Демонстрационные данные"
+  }
+}

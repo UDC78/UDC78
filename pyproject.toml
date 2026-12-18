@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aerocalc"
+version = "1.0.0"
+description = "Комплексный расчёт характеристик самолёта: CFD (панельный метод, VLM), МКЭ крыла, ЛТХ, сваливание, V-n, устойчивость, экономика, экспорт в ANSYS"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "matplotlib>=3.7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+aerocalc = "aerocalc.cli:main"
+
+[tool.setuptools]
+packages = ["aerocalc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
