@@ -1,0 +1,138 @@
+{
+  "name": "Пиростарт воздушной мишени (данные самолёта заданы вручную)",
+  "description": "Безразбежный старт мишени с короткой направляющей, два ускорителя по таблице стендовых испытаний",
+  "aircraft": {
+    "name": "Мишень М-60 (условная)",
+    "mass_kg": 62,
+    "Iyy_kgm2": 6.5,
+    "length_m": 2.9,
+    "wing_area_m2": 0.85,
+    "mac_m": 0.38,
+    "wing_incidence_deg": 1.5,
+    "CL_alpha": 4.6,
+    "alpha0_deg": -2.5,
+    "CLmax": 1.15,
+    "alpha_stall_deg": 0,
+    "CD0": 0.032,
+    "k_induced": 0.07,
+    "Cm_alpha": -0.9,
+    "Cm_q": -14.0,
+    "Cm_de": -1.0,
+    "CL_de": 0.35,
+    "elevator_max_deg": 20,
+    "trim_speed_ms": 0,
+    "engine_on": true,
+    "engine_thrust_static_N": 420,
+    "engine_thrust_slope_Ns_m": -0.5,
+    "engine_offset_m": 0.0
+  },
+  "launcher": {
+    "rail_length_m": 1.2,
+    "angle_deg": 20,
+    "height_m": 1.2,
+    "friction": 0.08,
+    "mount_incidence_deg": 0,
+    "shoe_front_m": 0.15,
+    "shoe_rear_m": -0.08
+  },
+  "motor": {
+    "mode": "table",
+    "count": 2,
+    "table": [
+      [
+        0,
+        0
+      ],
+      [
+        0.03,
+        2600
+      ],
+      [
+        0.1,
+        2400
+      ],
+      [
+        0.3,
+        2300
+      ],
+      [
+        0.5,
+        2250
+      ],
+      [
+        0.65,
+        2200
+      ],
+      [
+        0.72,
+        1200
+      ],
+      [
+        0.78,
+        0
+      ]
+    ],
+    "isp_s": 205,
+    "propellant_mass_kg": 0,
+    "case_mass_kg": 1.4,
+    "case_mass_max_pressure_MPa": 12,
+    "ignition_delay_s": 0,
+    "angle_deg": 15,
+    "offset_m": 0.0,
+    "misalignment_deg": 0,
+    "x_from_cg_m": -0.15,
+    "jettison_delay_s": 0.2,
+    "case_cd": 0.9,
+    "case_diameter_m": 0.08,
+    "case_length_m": 0.45,
+    "propellant": {
+      "temp_sensitivity": 0.0018,
+      "burn_n": 0.4,
+      "T_ref_C": 20
+    }
+  },
+  "environment": {
+    "altitude_m": 200,
+    "temperature_C": 15,
+    "headwind_ms": 0
+  },
+  "control": {
+    "autopilot": true,
+    "pitch_hold_deg": 0,
+    "k_theta": 2.0,
+    "k_q": 0.3,
+    "alpha_limiter": true,
+    "engage_delay_s": 0.05
+  },
+  "requirements": {
+    "min_speed_factor": 1.15,
+    "n_x_max": 20,
+    "min_height_m": 0.5,
+    "max_theta_dev_deg": 15,
+    "alpha_margin_deg": 2,
+    "min_success_probability": 0.99
+  },
+  "dispersion": {
+    "runs": 300,
+    "seed": 7,
+    "thrust_pct": 3,
+    "burn_time_pct": 2,
+    "misalignment_deg": 0.3,
+    "offset_m": 0.003,
+    "mass_pct": 1.5,
+    "Cm_alpha_pct": 10,
+    "headwind_ms": 3,
+    "temperature_C": 15
+  },
+  "temperatures_C": [
+    -50,
+    15,
+    50
+  ],
+  "sim_time_s": 6,
+  "meta": {
+    "company": "AeroCalc Engineering",
+    "project": "Мишенный комплекс",
+    "revision": "A"
+  }
+}

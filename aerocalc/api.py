@@ -6,6 +6,7 @@
   POST /api/analyze[?format=html]         — тело: JSON самолёта → результаты/отчёт
   POST /api/flow[?alpha=4&alpha=8]        — тело: JSON самолёта → 3D-просмотр обтекания (HTML)
   POST /api/launch                        — тело: JSON самолёта → расчёт пиростарта и оперения
+  POST /api/pyro[?format=html&quick=1]    — тело: исходные данные пиростарта → расчёт/отчёт
   POST /api/model-info?format=stl&units=mm — тело: 3D-модель (base64 в поле data) → характеристики
   3D-модели в блоке components передаются только в поле data (base64), пути к файлам запрещены.
   GET  /api/projects                      — список проектов
@@ -102,6 +103,18 @@ class Handler(BaseHTTPRequestHandler):
                 res = run_analysis(ac, ["aero", "stability", "tail", "launch"])
                 return self._send(200, {"summary": res["summary"], "warnings": res["warnings"],
                                         "tail": res["tail"], "launch": res["launch"]})
+            if method == "POST" and parts == ["api", "pyro"]:
+                from .pyro import PyroConfig, run_pyro
+                from .pyro.report import build_pyro_html
+                body = self._body()
+                if body.get("aircraft_file"):
+                    return self._send(400, {"error": "aircraft_file недоступен через API: передайте блок aircraft"})
+                cfg = PyroConfig.from_dict(body)
+                cfg.dispersion.runs = min(cfg.dispersion.runs, 1000)
+                res = run_pyro(cfg, quick=q.get("quick", [""])[0] in ("1", "true"))
+                if q.get("format", [""])[0] == "html":
+                    return self._send(200, build_pyro_html(res), "text/html; charset=utf-8")
+                return self._send(200, res)
             if method == "POST" and parts == ["api", "model-info"]:
                 from .mesh import load_mesh_base64
                 b = self._body()

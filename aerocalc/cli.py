@@ -7,6 +7,9 @@
   aerocalc edit uav.json htail.arm=2.6 vtail.arm=2.55 tail_booms.spacing_m=1.8 -o uav2.json
                                                      изменить параметры (точечная нотация), с проверкой
   aerocalc launch examples/uav_twin_boom.json -o launch/  пиростарт + хвостовое оперение
+  aerocalc pyro examples/pyro_uav.json -o out/pyro   отдельный расчёт пиротехнического старта
+  aerocalc pyro-init examples/uav_twin_boom.json -o my_pyro.json [--grain]  исходные данные старта по модели
+  aerocalc pyro-motor examples/pyro_uav.json --temp -40 15 50   только двигатель (внутренняя баллистика)
   aerocalc ansys examples/bizjet.json -o ansys/      входные файлы ANSYS Fluent / Mechanical
   aerocalc project new "Имя" --client "..." --template examples/bizjet.json
   aerocalc project list | run <id> | status <id> "в работе"
@@ -193,6 +196,60 @@ def cmd_launch(a):
     return 0
 
 
+def cmd_pyro(a):
+    from .pyro import PyroConfig, run_pyro
+    from .pyro.report import write_pyro_csv, write_pyro_report
+    cfg = PyroConfig.load(a.config)
+    if a.runs is not None:
+        cfg.dispersion.runs = a.runs
+    res = run_pyro(cfg, quick=a.quick)
+    out = Path(a.output)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "pyro_results.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_pyro_report(res, out / "pyro_report.html")
+    write_pyro_csv(res, out / "csv")
+    print(f"\n=== {res['meta']['name']} ===")
+    for w in res["warnings"]:
+        print(f"  ! {w}")
+    for k, v in res["summary"].items():
+        vv = f"{v:,.2f}".replace(",", " ") if isinstance(v, float) else v
+        print(f"  {k:<45} {vv}")
+    for c in res["conclusion"]:
+        print(f"  [{'?' if c['ok'] is None else ('+' if c['ok'] else '–')}] {c['item']}")
+    print(f"\nОтчёт: {out / 'pyro_report.html'}\nДанные: {out / 'pyro_results.json'}, {out / 'csv'}")
+    return 1 if res["status"] == "fail" else 0
+
+
+def cmd_pyro_init(a):
+    from .pyro.config import Motor, config_from_aircraft
+    cfg = config_from_aircraft(a.aircraft)
+    if a.grain:
+        m = Motor(mode="grain", count=cfg.motor.count, case_mass_kg=cfg.motor.case_mass_kg,
+                  angle_deg=cfg.motor.angle_deg, offset_m=cfg.motor.offset_m)
+        cfg.motor = m
+    d = cfg.to_dict()
+    Path(a.output).write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Исходные данные пиростарта: {a.output} (характеристики самолёта рассчитаны по {a.aircraft})")
+    return 0
+
+
+def cmd_pyro_motor(a):
+    from .pyro import PyroConfig, motor_curve
+    cfg = PyroConfig.load(a.config)
+    cfg.validate()
+    m = cfg.motor
+    print(f"Ускоритель: режим {m.mode}, {m.count} шт.")
+    print(f"{'T, °C':>7} {'F ср., Н':>10} {'F макс., Н':>11} {'t, с':>6} {'I, Н·с':>9} {'Isp, с':>7} {'p макс., МПа':>13}")
+    for T in a.temp or cfg.temperatures_C:
+        c = motor_curve(m, T, cfg.environment.altitude_m)
+        pmax = f"{c['pc_max_MPa']:13.2f}" if "pc_max_MPa" in c else f"{'—':>13}"
+        print(f"{T:7.0f} {c['F_mean_N']:10.0f} {c['F_max_N']:11.0f} {c['burn_time_s']:6.2f} {c['impulse_Ns']:9.0f} "
+              f"{c['isp_s']:7.1f} {pmax}")
+        for n_ in c["notes"]:
+            print(f"        ! {n_}")
+    return 0
+
+
 def cmd_airfoil(a):
     from .panel2d import solve_airfoil
     print(f"NACA {a.code}, Re = {a.re:.2e}, M = {a.mach}")
@@ -281,6 +338,24 @@ def main(argv=None):
     s.add_argument("-o", "--output", default="launch")
     s.add_argument("--type", choices=["rail", "ground"], help="переопределить launch.type")
     s.set_defaults(func=cmd_launch)
+
+    s = sub.add_parser("pyro", help="расчёт пиротехнического старта (отдельные исходные данные)")
+    s.add_argument("config")
+    s.add_argument("-o", "--output", default="pyro")
+    s.add_argument("--runs", type=int, help="число статистических испытаний")
+    s.add_argument("--quick", action="store_true", help="быстрый расчёт (грубая сетка, ≤ 40 испытаний)")
+    s.set_defaults(func=cmd_pyro)
+
+    s = sub.add_parser("pyro-init", help="исходные данные пиростарта по полной модели самолёта")
+    s.add_argument("aircraft")
+    s.add_argument("-o", "--output", default="pyro_config.json")
+    s.add_argument("--grain", action="store_true", help="двигатель с расчётом внутренней баллистики")
+    s.set_defaults(func=cmd_pyro_init)
+
+    s = sub.add_parser("pyro-motor", help="характеристики порохового ускорителя по температуре заряда")
+    s.add_argument("config")
+    s.add_argument("--temp", type=float, nargs="+")
+    s.set_defaults(func=cmd_pyro_motor)
 
     s = sub.add_parser("airfoil", help="2D панельный расчёт профиля NACA 4-digit")
     s.add_argument("code")

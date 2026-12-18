@@ -1,0 +1,96 @@
+{
+  "name": "Пиростарт БЛА UAV-T2 с направляющей ПУ",
+  "description": "Старт с пусковой установки длиной 3 м, один пороховой ускоритель (заряд из 3 канальных шашек), сброс корпуса",
+  "aircraft_file": "uav_twin_boom.json",
+  "launcher": {
+    "rail_length_m": 3.0,
+    "angle_deg": 15.0,
+    "height_m": 1.6,
+    "friction": 0.05,
+    "mount_incidence_deg": 2.0,
+    "shoe_front_m": 0.25,
+    "shoe_rear_m": -0.35
+  },
+  "motor": {
+    "mode": "grain",
+    "count": 1,
+    "propellant": {
+      "name": "смесевое ПХА/ПБ (условное)",
+      "density": 1750.0,
+      "burn_a": 4e-05,
+      "burn_n": 0.35,
+      "temp_sensitivity": 0.002,
+      "T_ref_C": 20.0,
+      "c_star": 1500.0,
+      "gamma": 1.2
+    },
+    "grain": {
+      "outer_diameter_m": 0.11,
+      "inner_diameter_m": 0.08,
+      "segment_length_m": 0.145,
+      "segments": 3,
+      "ends_burning": true
+    },
+    "nozzle": {
+      "throat_diameter_m": 0.0235,
+      "expansion_ratio": 6.0,
+      "efficiency": 0.95
+    },
+    "case_mass_kg": 3.5,
+    "case_mass_max_pressure_MPa": 12.0,
+    "ignition_delay_s": 0.03,
+    "angle_deg": 12,
+    "offset_m": 0.0,
+    "misalignment_deg": 0.0,
+    "x_from_cg_m": -0.3,
+    "jettison_delay_s": 0.3,
+    "case_cd": 0.9,
+    "case_diameter_m": 0.12,
+    "case_length_m": 0.6
+  },
+  "environment": {
+    "altitude_m": 0.0,
+    "temperature_C": 15.0,
+    "headwind_ms": 0.0
+  },
+  "control": {
+    "autopilot": true,
+    "pitch_hold_deg": 0.0,
+    "k_theta": 1.6,
+    "k_q": 0.35,
+    "alpha_limiter": true,
+    "engage_delay_s": 0.0
+  },
+  "requirements": {
+    "min_speed_factor": 1.1,
+    "n_x_max": 15.0,
+    "min_height_m": 0.5,
+    "max_theta_dev_deg": 15.0,
+    "alpha_margin_deg": 2.0,
+    "min_success_probability": 0.99
+  },
+  "dispersion": {
+    "runs": 300,
+    "seed": 1,
+    "thrust_pct": 3.0,
+    "burn_time_pct": 2.0,
+    "misalignment_deg": 0.25,
+    "offset_m": 0.004,
+    "mass_pct": 1.5,
+    "Cm_alpha_pct": 10.0,
+    "headwind_ms": 3.0,
+    "temperature_C": 15.0
+  },
+  "temperatures_C": [
+    -40.0,
+    15.0,
+    50.0
+  ],
+  "sim_time_s": 8.0,
+  "meta": {
+    "company": "AeroCalc Engineering",
+    "project": "UAV-T2 пусковая установка",
+    "engineer": "Инженер-расчётчик",
+    "revision": "A"
+  }
+}
