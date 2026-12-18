@@ -40,14 +40,20 @@ def cmd_analyze(a):
     from .model import Aircraft
     from .report import write_csv_tables, write_report
     ac = Aircraft.load(a.aircraft)
-    res = run_analysis(ac, a.modules.split(",") if a.modules else None)
+    res = run_analysis(ac, a.modules.split(",") if a.modules else None, quick=a.quick)
     out = Path(a.output)
     out.mkdir(parents=True, exist_ok=True)
+    if "pyro" in res:
+        from .pyro.report import write_pyro_report
+        write_pyro_report(res["pyro"], out / "pyro_report.html")
     (out / "results.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     write_report(res, out / "report.html")
     write_csv_tables(res, out / "csv")
     _print_summary(res)
-    print(f"\nОтчёт: {out / 'report.html'}\nДанные: {out / 'results.json'}, {out / 'csv'}")
+    print(f"\nОтчёт: {out / 'report.html'}\nДанные: {out / 'results.json'}, {out / 'csv'} (datasheet.csv — "
+          "сводная ведомость)")
+    if "pyro" in res:
+        print(f"Пиростарт (полный расчёт): {out / 'pyro_report.html'}")
     if not a.no_viewer:
         from .viewer import write_viewer
         write_viewer(ac, out / "viewer.html")
@@ -312,6 +318,7 @@ def main(argv=None):
     s.add_argument("-o", "--output", default="out")
     s.add_argument("--modules", help="через запятую: " + ",".join(ALL_MODULES))
     s.add_argument("--no-viewer", action="store_true", help="не строить 3D-просмотр обтекания")
+    s.add_argument("--quick", action="store_true", help="быстрый полный расчёт пиростарта (≤ 40 испытаний)")
     s.set_defaults(func=cmd_analyze)
 
     s = sub.add_parser("flow", help="3D-обтекание: давление на элементах, линии тока, интерактивный просмотр")

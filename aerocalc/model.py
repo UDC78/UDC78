@@ -101,6 +101,21 @@ class Launch:
     n_max_allow: float = 15.0          # допустимая продольная перегрузка (оборудование, конструкция)
     min_speed_factor: float = 1.1      # безопасная скорость = k·VS (взлётная конфигурация)
     sim_time_s: float = 8.0
+    booster_x_m: float = -0.3          # ускоритель от ЦМ по оси (+ вперёд); высота — по линии тяги
+    rail_z_m: float = -0.3             # плоскость опор направляющей ниже ЦМ
+    monte_carlo_runs: int = 300        # статистические испытания полного расчёта пиростарта
+    design_crosswind_ms: float = 7.0
+    sites: list = field(default_factory=lambda: [[0.0, -40.0], [0.0, 45.0], [1500.0, 35.0], [3000.0, 25.0]])
+
+
+@dataclass
+class Gear:
+    """Шасси для проверок касания винтом и хвостом, опрокидывания и углов отрыва."""
+    type: str = "tricycle"             # tricycle | taildragger | none (старт с ПУ, посадка на парашюте)
+    main_x_m: float = 0.0              # основные опоры от носа (0 — за задней центровкой по углу 16°)
+    nose_x_m: float = 0.0              # носовая опора от носа (0 — 0.1·длины фюзеляжа)
+    axis_height_m: float = 0.0         # высота оси фюзеляжа над землёй на стоянке (0 — gear_length + R фюзеляжа)
+    track_m: float = 0.0               # колея (0 — 0.25·размаха, не более 3·диаметра фюзеляжа)
 
 
 @dataclass
@@ -123,6 +138,14 @@ class Propulsion:
     prop_diameter: float = 1.9
     placement: str = "tractor"         # винт: tractor — тянущий | pusher — толкающий (задний)
     prop_rpm: float = 2500.0
+    engine_kind: str = "piston"        # для propeller: piston — ДВС | turboprop — ТВД
+    supercharged: bool = False         # ДВС с наддувом: взлётная мощность до critical_altitude_m
+    critical_altitude_m: float = 3000.0
+    prop_blades: int = 2
+    figure_of_merit: float = 0.65      # качество винта на месте (статическая тяга)
+    prop_rotation: str = "right"       # right — по часовой стрелке, вид сзади
+    prop_x_m: float = 0.0              # плоскость винта от носа фюзеляжа (0 — нос / хвост по placement)
+    thrust_line_z_m: float = 0.0       # линия тяги выше ЦМ (+) / ниже (−), м
     bsfc_kg_per_kWh: float = 0.28
     reverse_thrust_fraction: float = 0.0
     throttle_ratio: float = 1.07       # ТРДДФ: отношение θ0 перелома характеристики (Mattingly)
@@ -331,6 +354,7 @@ class Aircraft:
     mission: Mission = field(default_factory=Mission)
     fatigue: Fatigue = field(default_factory=Fatigue)
     weights: Weights = field(default_factory=Weights)
+    gear: Gear = field(default_factory=Gear)
     tail_booms: TailBooms = field(default_factory=TailBooms)
     launch: Launch = field(default_factory=Launch)
     components: list[Component] = field(default_factory=list)
@@ -374,6 +398,12 @@ class Aircraft:
             err.append("propulsion.power_kW должно быть > 0 для винтового самолёта")
         if p.placement not in ("tractor", "pusher"):
             err.append("propulsion.placement: tractor | pusher")
+        if p.engine_kind not in ("piston", "turboprop"):
+            err.append("propulsion.engine_kind: piston | turboprop")
+        if p.prop_rotation not in ("right", "left"):
+            err.append("propulsion.prop_rotation: right | left")
+        if self.gear.type not in ("tricycle", "taildragger", "none"):
+            err.append("gear.type: tricycle | taildragger | none")
         if self.operations.certification not in ("CS-23", "CS-25", "MIL"):
             err.append("operations.certification: CS-23 | CS-25 | MIL")
         if self.operations.certification == "MIL" and self.operations.n_limit_pos <= 0:

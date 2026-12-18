@@ -222,5 +222,12 @@
     "engineer": "Инженер-расчётчик",
     "revision": "A",
     "notes": "Условные демонстрационные данные"
+  },
+  "gear": {
+    "type": "tricycle",
+    "main_x_m": 8.6,
+    "nose_x_m": 0,
+    "axis_height_m": 2.1,
+    "track_m": 4.0
   }
 }

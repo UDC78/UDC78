@@ -45,7 +45,13 @@ img{max-width:100%;margin:8px 0;border:1px solid #eef1f5;border-radius:4px}
 """
 
 
+class Raw(str):
+    """Готовый HTML (не экранируется в таблицах)."""
+
+
 def _f(v, d=2):
+    if isinstance(v, Raw):
+        return str(v)
     if v is None:
         return "—"
     if isinstance(v, float):
@@ -98,6 +104,7 @@ def build_html(r: dict) -> str:
             cls = " class='ok'"
         s.append(f"<div><b{cls}>{_f(v)}</b><span>{html.escape(k)}</span></div>")
     s.append("</div>")
+    s.extend(_sec_datasheet(r))
 
     a = r["aero"]
     s.append("<h2>2. Аэродинамика</h2>")
@@ -224,12 +231,30 @@ def build_html(r: dict) -> str:
                          ["Запас устойчивости, задняя центровка, % САХ", 100 * sb["static_margin_aft"]],
                          ["dε/dα", sb["downwash_gradient"]], ["V_ГО", sb["VH"]], ["V_ВО", sb["VV"]],
                          ["Cmα (задняя центровка), 1/рад", sb["cm_alpha_aft_cg"]]], ["Параметр", "Значение"]))
+        pw = sb.get("power")
+        if pw:
+            s.append(f"<h3>Влияние работающего винта ({'толкающий' if pw['placement'] == 'pusher' else 'тянущий'}, "
+                     f"набор на 1.3·VS1 = {pw['V_ms']:.0f} м/с, тяга {pw['thrust_N']:.0f} Н, Tc = {pw['Tc']:.2f})</h3>")
+            s.append(_table([
+                ["Нормальная сила винта: сдвиг фокуса, % САХ", 100 * pw["dh_prop"]],
+                ["Обдув ГО: доля / прирост q_ГО/q / сдвиг фокуса, % САХ",
+                 f"{pw['slipstream_coverage']:.2f} / {pw['d_eta_tail']:+.2f} / {100 * pw['dh_slipstream']:+.1f}"],
+                ["dε/dα с обдувом", pw["downwash_gradient_power_on"]],
+                ["Линия тяги: Cm / сдвиг фокуса, % САХ", f"{pw['Cm_thrust']:+.4f} / {100 * pw['dh_thrust_line']:+.1f}"],
+                ["Фокус на взлётной мощности, % САХ", 100 * pw["neutral_point_power_on_mac"]],
+                ["Запас устойчивости на мощности: передняя / задняя центровка, % САХ",
+                 f"{100 * pw['static_margin_fwd_power_on']:.1f} / {100 * pw['static_margin_aft_power_on']:.1f}"],
+                ["Изменение балансировочного отклонения руля высоты от тяги, °", pw["elevator_trim_change_deg"]],
+                ["Винт: ΔCnβ (путевая устойчивость), 1/рад", pw["dCn_beta_prop"]],
+            ], ["Параметр", "Значение"]))
         for n_ in sb["notes"]:
             s.append(f"<div class='warn'>{html.escape(n_)}</div>")
 
     s.extend(_sec_tail(r))
+    s.extend(_sec_ground(r))
     s.extend(_sec_dynamics(r))
     s.extend(_sec_launch(r))
+    s.extend(_sec_pyro(r))
 
     s.append("<footer>Расчёт выполнен инженерными методами предварительного проектирования (ISA, панельный "
              "метод Хесса–Смита, метод дискретных вихрей, методики DATCOM/Raymer/Torenbeek/Mattingly, балочная МКЭ, V-g флаттер, "
@@ -246,7 +271,7 @@ def build_html(r: dict) -> str:
 
 
 def _ok(flag, yes="выполнено", no="НЕ выполнено"):
-    return f"<span class='ok'>{yes}</span>" if flag else f"<span class='bad'>{no}</span>"
+    return Raw(f"<span class='ok'>{yes}</span>" if flag else f"<span class='bad'>{no}</span>")
 
 
 def _lvl(v):
@@ -298,6 +323,26 @@ def _sec_propulsion(r):
         tab.append(line)
     s.append("<h3>Тяга на максимальном режиме, кН</h3>")
     s.append(_table(tab, ["H, м"] + [f"M {m:.1f}" for m in machs]))
+    if "propeller" in pr:
+        pp = pr["propeller"]
+        kind = "ДВС с наддувом" if pp["kind"] == "piston" and pp["supercharged"] else \
+            ("ДВС" if pp["kind"] == "piston" else "ТВД")
+        s.append(f"<h3>Воздушный винт ({kind}, {'толкающий' if pp['placement'] == 'pusher' else 'тянущий'})</h3>")
+        st, cr = pp["static"], pp["cruise"]
+        s.append(_table([
+            ["Диаметр, м / лопастей / обороты, об/мин / вращение",
+             f"{pp['diameter_m']:.2f} / {pp['blades']} / {pp['rpm']:.0f} / {'правое' if pp['rotation'] == 'right' else 'левое'}"],
+            ["Мощность на валу (одного), кВт", f"{st['power_kW']:.1f}", f"{cr['power_kW']:.1f}"],
+            ["Тяга (одного), Н", f"{st['thrust_N']:.0f}", f"{cr['thrust_N']:.0f}"],
+            ["КПД винта", "—", f"{cr['eta']:.3f}"],
+            ["Поступь J / CT / CP", f"— / {st['CT']:.3f} / {st['CP']:.3f}", f"{cr['J']:.2f} / {cr['CT']:.3f} / {cr['CP']:.3f}"],
+            ["Число Маха конца лопасти", f"{st['tip_mach']:.2f}", f"{cr['tip_mach']:.2f}"],
+            ["Крутящий момент, Н·м", f"{st['torque_Nm']:.0f}", f"{cr['torque_Nm']:.0f}"],
+            ["Тяга на 1 кВт, Н", f"{st['thrust_per_kW_N']:.1f}", f"{cr['thrust_per_kW_N']:.1f}"],
+            ["Нагрузка на диск, Н/м² / на мощность, кг/кВт",
+             f"{pp['disc_loading_N_m2']:.0f} / {pp['power_loading_kg_kW']:.2f}"],
+        ], ["Параметр", "На месте, H = 0", f"Крейсер, H = {cr['h_m']:.0f} м"]))
+        s.append(_table([[x["h_m"], x["power_kW"]] for x in pr["power_lapse"]], ["H, м", "Мощность (все), кВт"]))
     s.append(_figs(r, "propulsion"))
     return s
 
@@ -413,6 +458,49 @@ def _sec_tail(r):
         hdr += ["Масса балок, кг", "f изгиба, Гц"]
     s.append(_table(data, hdr))
     s.append(_figs(r, "tail"))
+    return s
+
+
+def _sec_datasheet(r):
+    ds = r.get("datasheet") or []
+    if not ds:
+        return []
+    s = ["<h2>Сводная ведомость характеристик</h2>"]
+    rows, last = [], None
+    for x in ds:
+        if x["group"] != last:
+            rows.append([Raw(f"<b>{html.escape(x['group'])}</b>"), "", ""])
+            last = x["group"]
+        rows.append([x["parameter"], x["value"], x["unit"]])
+    s.append(_table(rows, ["Параметр", "Значение", "Ед."]))
+    return s
+
+
+def _sec_ground(r):
+    g = r.get("ground")
+    if not g or g["type"] == "none":
+        return []
+    kind = {"tricycle": "трёхопорное с носовой опорой", "taildragger": "с хвостовой опорой"}[g["type"]]
+    s = [f"<h2>Шасси: геометрия, касание хвостом и винтом</h2><p>Шасси {kind}. Высота оси фюзеляжа "
+         f"{g['axis_height_m']:.2f} м, основные опоры в {g['main_gear_x_m']:.2f} м от носа, колея {g['track_m']:.2f} м. "
+         f"Потребный угол тангажа: на отрыве {g['liftoff_attitude_deg']:.1f}°, на касании "
+         f"{g['touchdown_attitude_deg']:.1f}°.</p>"]
+    s.append(_table([[c["name"], _ok(c["ok"], "да", "НЕТ"), c["value"]] for c in g["checks"]],
+                    ["Проверка", "Выполнена", "Значение"]))
+    return s
+
+
+def _sec_pyro(r):
+    p = r.get("pyro")
+    if not p:
+        return []
+    s = ["<h2>Пиротехнический старт: полный расчёт</h2>",
+         "<p>Отдельная программа пиростарта по модели самолёта (блок launch, силовая установка, положение винта): "
+         "нестационарная баллистика, продольное и боковое движение, отказы, площадки, прочность корпуса и "
+         "направляющей, струя, винт, статистические испытания. Подробный отчёт — <code>pyro_report.html</code>.</p>"]
+    s.append(_table([[k, _f(v)] for k, v in p["summary"].items()], ["Показатель", "Значение"]))
+    s.append(_table([[c["item"], "не подтверждено" if c["ok"] is None else _ok(c["ok"])] for c in p["conclusion"]],
+                    ["Требование", "Результат"]))
     return s
 
 
@@ -601,6 +689,15 @@ def write_csv_tables(r: dict, outdir: str | Path) -> list[str]:
                      encoding="utf-8")
         files.append(str(p))
 
+    if r.get("datasheet"):
+        p = out / "datasheet.csv"
+        import csv
+        with p.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["Раздел", "Параметр", "Значение", "Ед."])
+            for x in r["datasheet"]:
+                w.writerow([x["group"], x["parameter"], x["value"], x["unit"]])
+        files.append(str(p))
     if "performance" in r:
         dump("envelope.csv", r["performance"]["envelope"])
         dump("climb.csv", r["performance"]["climb"]["profile"])

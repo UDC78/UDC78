@@ -42,11 +42,12 @@ def jsonable(o):
 
 
 ALL_MODULES = ["aero", "airfoil", "flow", "propulsion", "performance", "maneuver", "design", "stall",
-               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics", "tail", "launch"]
+               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics", "tail", "ground",
+               "launch", "pyro"]
 
 
-def run_analysis(ac: Aircraft, modules=None) -> dict:
-    """modules — подмножество ALL_MODULES; None — все."""
+def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
+    """modules — подмножество ALL_MODULES; None — все. quick — быстрый полный расчёт пиростарта."""
     t0 = time.time()
     warnings = ac.validate()
     mods = set(modules or ALL_MODULES)
@@ -87,6 +88,8 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
     perf = Performance(ac, aero)
     if "propulsion" in mods:
         res["propulsion"] = _propulsion(ac, perf)
+        if "propeller" in res["propulsion"]:
+            res["warnings"] = res["warnings"] + res["propulsion"]["propeller"]["notes"]
     if "performance" in mods:
         res["performance"] = perf.run()
     if "maneuver" in mods:
@@ -111,6 +114,9 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
     stab = static_stability(ac, aero) if mods & {"stability", "dynamics", "launch"} else None
     if "stability" in mods:
         res["stability"] = stab
+    if "ground" in mods:
+        from .ground import ground_analysis
+        res["ground"] = ground_analysis(ac, aero)
     if "dynamics" in mods:
         res["dynamics"] = analyze_dynamics(ac, aero, stab)
     if "tail" in mods:
@@ -121,7 +127,13 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
     if "launch" in mods and ac.launch.type != "none":
         from .launch import launch_analysis
         res["launch"] = launch_analysis(ac, aero, perf, stab)
+    if "pyro" in mods and ac.launch.type == "rail":
+        from .pyro import config_from_aircraft, run_pyro
+        res["pyro"] = run_pyro(config_from_aircraft(ac), quick=quick)
+        res["warnings"] = res["warnings"] + [f"Пиростарт: {w}" for w in res["pyro"]["warnings"]]
+    from .datasheet import datasheet
     res["summary"] = _summary(res)
+    res["datasheet"] = datasheet(res, ac)
     res["meta"]["runtime_s"] = time.time() - t0
     return jsonable(res)
 
@@ -133,9 +145,17 @@ def _propulsion(ac, perf) -> dict:
     m_top = 2.0 if ab else (0.9 if ac.propulsion.type == "turbofan" else 0.6)
     machs = [round(m, 2) for m in np.linspace(0.0, m_top, 11)]
     settings = ["max", "mil"] if ab else ["max"]
-    return {"type": ac.propulsion.type, "n_engines": ac.propulsion.engines,
-            "static_thrust_sl_N": eng.static_thrust_sl(),
-            "decks": {st: eng.deck(machs, alts, st) for st in settings}}
+    out = {"type": ac.propulsion.type, "n_engines": ac.propulsion.engines,
+           "static_thrust_sl_N": eng.static_thrust_sl(),
+           "decks": {st: eng.deck(machs, alts, st) for st in settings}}
+    if ac.propulsion.type == "propeller":
+        from .model import cruise_speed
+        op = ac.operations
+        Vc = cruise_speed(ac)
+        Tc, _ = perf.drag(Vc, op.cruise_altitude_m, ac.mass.mtow * 0.96)
+        out["propeller"] = eng.propeller_data(Vc, op.cruise_altitude_m, Tc)
+        out["power_lapse"] = [{"h_m": h, "power_kW": eng.shaft_power(h) / 1e3} for h in alts]
+    return out
 
 
 def _summary(r: dict) -> dict:
@@ -168,6 +188,8 @@ def _summary(r: dict) -> dict:
     if "stability" in r:
         s["Запас устойчивости (зад. центр.), % САХ"] = 100 * r["stability"]["static_margin_aft"]
     for key, fn in _SUMMARY_EXTRA:
+        if key == "launch" and "pyro" in r:
+            continue                       # полный расчёт пиростарта заменяет упрощённый в сводке
         if key in r:
             try:
                 s.update(fn(r[key]))
@@ -232,7 +254,37 @@ def _sum_launch(lc):
     return out
 
 
+def _sum_ground(g):
+    if g["type"] == "none":
+        return {}
+    return {"Шасси: проверки геометрии": "выполнены" if g["ok"] else
+            "НЕ выполнены: " + "; ".join(c["name"] for c in g["checks"] if not c["ok"])}
+
+
+def _sum_pyro(p):
+    return {"Пиростарт (полный расчёт)": p["summary"]["Итог"],
+            "Пиростарт: вероятность успеха": p["summary"].get("Вероятность успешного старта (Монте-Карло)", "—")}
+
+
+def _sum_prop(pr):
+    if "propeller" not in pr:
+        return {}
+    pp = pr["propeller"]
+    return {"Винт: тяга на месте, Н / КПД в крейсере": f"{pp['static']['thrust_N'] * pr['n_engines']:.0f} / "
+                                                      f"{pp['cruise']['eta']:.2f}"}
+
+
+def _sum_stab_power(sb):
+    if not sb.get("power"):
+        return {}
+    return {"Запас устойчивости на взлётной мощности, % САХ": 100 * sb["power"]["static_margin_aft_power_on"]}
+
+
 _SUMMARY_EXTRA = [
+    ("propulsion", _sum_prop),
+    ("stability", _sum_stab_power),
+    ("ground", _sum_ground),
+    ("pyro", _sum_pyro),
     ("maneuver", _sum_maneuver),
     ("design", _sum_design),
     ("flutter", lambda f: {"V флаттера / требуется, kt EAS":

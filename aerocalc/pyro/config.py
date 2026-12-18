@@ -387,29 +387,40 @@ def _tail_z(ac) -> float:
 
 
 def config_from_aircraft(path) -> PyroConfig:
-    """Полный файл старта, заполненный по модели самолёта и её блоку launch."""
+    """Полный файл старта, заполненный по модели самолёта (файл или Aircraft) и её блоку launch."""
+    from ..aerodynamics import Aerodynamics
     from ..model import Aircraft
-    ac = Aircraft.load(path)
+    from ..stability import prop_x_from_nose
+    ac = path if isinstance(path, Aircraft) else Aircraft.load(path)
     lc = ac.launch
     a = aircraft_data_from_model(ac)
     motor = Motor(mode="simple", count=lc.booster_count, thrust_N=lc.booster_thrust_N or 3 * a.mass_kg * 9.81,
                   burn_s=lc.booster_burn_s, profile=lc.thrust_profile, isp_s=lc.isp_s,
                   propellant_mass_kg=lc.propellant_mass_kg, case_mass_kg=lc.booster_case_mass_kg,
                   angle_deg=lc.booster_angle_deg, offset_m=lc.thrust_line_offset_m,
-                  jettison_delay_s=lc.jettison_delay_s)
+                  jettison_delay_s=lc.jettison_delay_s, x_from_cg_m=lc.booster_x_m)
     ga = math.radians(motor.angle_deg)
     motor.z_from_cg_m = (motor.x_from_cg_m * math.sin(ga) - motor.offset_m) / math.cos(ga)
     pr = ac.propulsion
     eng = Engine()
     if pr.type == "propeller":
+        pf = Aerodynamics(ac).pf
+        x_cg = pf.x_le_mac + ac.mass.cg_aft * pf.mac
         eng = Engine(type="piston", placement=pr.placement, power_kW=pr.power_kW * pr.engines,
                      rpm=pr.prop_rpm, prop_diameter_m=pr.prop_diameter * math.sqrt(pr.engines),
-                     prop_efficiency=pr.prop_efficiency)
+                     prop_efficiency=pr.prop_efficiency, figure_of_merit=pr.figure_of_merit,
+                     rotation=pr.prop_rotation, supercharged=pr.supercharged,
+                     critical_altitude_m=pr.critical_altitude_m,
+                     x_m=(x_cg - prop_x_from_nose(ac)) or (-1e-3 if pr.placement == "pusher" else 1e-3),
+                     z_m=pr.thrust_line_z_m)
     return PyroConfig(
         name=f"Пиростарт: {ac.name}", aircraft=a, engine=eng,
         launcher=Launcher(rail_length_m=lc.rail_length_m, angle_deg=lc.rail_angle_deg, height_m=lc.rail_height_m,
-                          friction=lc.rail_friction, mount_incidence_deg=lc.mount_incidence_deg),
+                          friction=lc.rail_friction, mount_incidence_deg=lc.mount_incidence_deg,
+                          rail_z_m=lc.rail_z_m),
         motor=motor, environment=Environment(altitude_m=ac.operations.field_elevation_m),
         control=Control(autopilot=lc.autopilot, pitch_hold_deg=lc.pitch_hold_deg),
-        requirements=Requirements(min_speed_factor=lc.min_speed_factor, n_x_max=lc.n_max_allow),
+        requirements=Requirements(min_speed_factor=lc.min_speed_factor, n_x_max=lc.n_max_allow,
+                                  design_crosswind_ms=lc.design_crosswind_ms),
+        dispersion=Dispersion(runs=lc.monte_carlo_runs), sites=[list(x) for x in lc.sites],
         sim_time_s=lc.sim_time_s)

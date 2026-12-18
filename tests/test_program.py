@@ -267,7 +267,7 @@ def test_project_embeds_models(tmp_path):
 
 @pytest.fixture(scope="module")
 def uav():
-    return run_analysis(Aircraft.load(EX / "uav_twin_boom.json"))
+    return run_analysis(Aircraft.load(EX / "uav_twin_boom.json"), quick=True)
 
 
 def test_uav_twin_boom_results(uav):
@@ -338,9 +338,10 @@ def test_launch_physics():
     perf = Performance(ac, aero)
     r = LaunchSim(ac, aero, perf).run()
     h = r["history"]
-    # на направляющей скорость растёт, nx ≈ (T + Tдв)/(m g) − трение
+    # на направляющей скорость растёт, nx ≈ (T·cos φуск + Tдв)/(m g) − трение
     m0 = r["launch_mass_kg"]
-    assert r["n_x_max"] == pytest.approx((lc.booster_thrust_N + perf.thrust(0, 0)) / (m0 * G0), rel=0.15)
+    tb = lc.booster_thrust_N * np.cos(np.radians(lc.booster_angle_deg))
+    assert r["n_x_max"] == pytest.approx((tb + perf.thrust(0, 0)) / (m0 * G0), rel=0.15)
     burn = [v for t_, v in zip(h["t"], h["V"]) if t_ <= lc.booster_burn_s]
     assert all(b >= a - 1e-9 for a, b in zip(burn, burn[1:]))
     assert r["ok"] and not r["crashed"]
@@ -397,3 +398,76 @@ def test_viewer_design_editor(tmp_path):
     write_viewer(ac, p, n_lines=10)
     t = p.read_text(encoding="utf-8")
     assert '"design"' in t and "Скачать JSON" in t and '"twin":true' in t
+
+
+# ---------------------------------------------------------------- ДВС, винт, шасси, сводная ведомость
+
+def test_piston_propeller_model():
+    import math
+    from aerocalc.atmosphere import isa
+    from aerocalc.propulsion import Engine
+    ac = Aircraft.load(EX / "light_aircraft.json")
+    p = ac.propulsion
+    e = Engine(ac)
+    A = math.pi * p.prop_diameter ** 2 / 4
+    T0 = (p.figure_of_merit * p.power_kW * 1e3) ** (2 / 3) * (2 * 1.225 * A) ** (1 / 3)
+    assert e.thrust(0, 0) == pytest.approx(T0, rel=2e-3)
+    sig = isa(3000).rho / 1.225
+    assert e.shaft_power(3000) == pytest.approx(p.power_kW * 1e3 * (1.132 * sig - 0.132), rel=1e-3)
+    p.supercharged, p.critical_altitude_m = True, 4000
+    assert e.shaft_power(3000) == pytest.approx(p.power_kW * 1e3)
+    p.supercharged, p.engine_kind = False, "turboprop"
+    assert e.shaft_power(3000) == pytest.approx(p.power_kW * 1e3 * sig ** 0.7, rel=1e-3)
+    # КПД на частичном режиме выше, чем на полном, и не выше заданного
+    V = 60.0
+    assert e.prop_eta(V, 0, 300.0) > e.prop_eta(V, 0) and e.prop_eta(V, 0, 300.0) < p.prop_efficiency
+
+
+def test_power_effects_tractor_vs_pusher():
+    from aerocalc.aerodynamics import Aerodynamics
+    from aerocalc.stability import static_stability
+    ac = Aircraft.load(EX / "light_aircraft.json")
+    tr = static_stability(ac, Aerodynamics(ac))["power"]
+    assert tr["dh_prop"] < 0 and tr["dCn_beta_prop"] < 0          # тянущий винт дестабилизирует
+    ac.propulsion.placement = "pusher"
+    pu = static_stability(ac, Aerodynamics(ac))["power"]
+    assert pu["dh_prop"] > 0 and pu["dCn_beta_prop"] > 0 and pu["slipstream_coverage"] == 0
+    ac.propulsion.placement, ac.propulsion.thrust_line_z_m = "tractor", -0.3
+    lo = static_stability(ac, Aerodynamics(ac))["power"]
+    assert lo["Cm_thrust"] > 0 and lo["dh_thrust_line"] < 0       # линия тяги ниже ЦМ — кабрирует, дестабилизирует
+
+
+def test_ground_geometry():
+    import math
+    from aerocalc.aerodynamics import Aerodynamics
+    from aerocalc.ground import ground_analysis
+    ac = Aircraft.load(EX / "uav_twin_boom.json")
+    g = ground_analysis(ac, Aerodynamics(ac))
+    assert g["ok"]
+    pr = g["prop"]
+    assert pr["strike_attitude_deg"] == pytest.approx(
+        math.degrees(math.atan2(pr["static_clearance_m"], pr["x_m"] - g["main_gear_x_m"])))
+    ac.gear.axis_height_m = 0.35                                 # низкое шасси: толкающий винт касается земли
+    assert not ground_analysis(ac, Aerodynamics(ac))["ok"]
+    ac.gear.type = "none"
+    assert ground_analysis(ac, Aerodynamics(ac))["type"] == "none"
+    fi = Aircraft.load(EX / "fighter.json")
+    gf = ground_analysis(fi, Aerodynamics(fi))
+    assert gf["ok"] and 1.0 < gf["vlof_factor_tail_limited"] <= 1.3
+
+
+def test_full_analysis_datasheet_and_pyro(uav, tmp_path):
+    assert uav["pyro"]["status"] in ("ok", "unconfirmed")
+    assert uav["pyro"]["engine"]["placement"] == "pusher"
+    assert uav["pyro"]["checks"]["propeller"]["ok"]
+    groups = {x["group"] for x in uav["datasheet"]}
+    for gname in ("Геометрия", "Массы", "Аэродинамика", "Силовая установка", "Скорости", "ЛТХ", "Взлёт и посадка",
+                  "Нагрузки", "Прочность", "Аэроупругость", "Ресурс", "Устойчивость", "Пиростарт"):
+        assert gname in groups
+    html = build_html(uav)
+    for key in ("Сводная ведомость", "Воздушный винт", "Влияние работающего винта", "Шасси: геометрия",
+                "Пиротехнический старт: полный расчёт"):
+        assert key in html
+    from aerocalc.report import write_csv_tables
+    files = write_csv_tables(uav, tmp_path)
+    assert any(f.endswith("datasheet.csv") for f in files)

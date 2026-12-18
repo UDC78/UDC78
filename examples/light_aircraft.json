@@ -165,5 +165,12 @@
     "crew": 1,
     "gear_length_m": 0.8,
     "fuel_tanks": 2
+  },
+  "gear": {
+    "type": "tricycle",
+    "nose_x_m": 0.45,
+    "main_x_m": 0,
+    "axis_height_m": 1.2,
+    "track_m": 2.5
   }
 }

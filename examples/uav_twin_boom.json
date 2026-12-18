@@ -56,10 +56,16 @@
     "engines": 1,
     "power_kW": 28,
     "prop_efficiency": 0.75,
-    "prop_diameter": 0.85,
+    "prop_diameter": 0.76,
     "bsfc_kg_per_kWh": 0.36,
     "placement": "pusher",
-    "prop_rpm": 5000
+    "prop_rpm": 5000,
+    "engine_kind": "piston",
+    "prop_x_m": 2.1,
+    "thrust_line_z_m": 0.15,
+    "prop_rotation": "right",
+    "prop_blades": 2,
+    "figure_of_merit": 0.65
   },
   "mass": {
     "mtow": 180,
@@ -198,10 +204,10 @@
     "rail_height_m": 1.6,
     "mount_incidence_deg": 2.0,
     "booster_count": 1,
-    "booster_thrust_N": 5000,
+    "booster_thrust_N": 6500,
     "booster_burn_s": 1.2,
     "thrust_profile": "regressive",
-    "booster_angle_deg": 12,
+    "booster_angle_deg": 33,
     "thrust_line_offset_m": 0.0,
     "booster_case_mass_kg": 4.5,
     "propellant_mass_kg": 0,
@@ -214,6 +220,35 @@
     "elevator_max_deg": 20,
     "n_max_allow": 15,
     "min_speed_factor": 1.1,
-    "sim_time_s": 8
+    "sim_time_s": 8,
+    "booster_x_m": -0.5,
+    "rail_z_m": -0.5,
+    "monte_carlo_runs": 300,
+    "design_crosswind_ms": 7,
+    "sites": [
+      [
+        0,
+        -40
+      ],
+      [
+        0,
+        45
+      ],
+      [
+        1000,
+        35
+      ],
+      [
+        1500,
+        30
+      ]
+    ]
+  },
+  "gear": {
+    "type": "tricycle",
+    "nose_x_m": 0.15,
+    "main_x_m": 0,
+    "axis_height_m": 0.75,
+    "track_m": 1.3
   }
 }
