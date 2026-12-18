@@ -216,7 +216,7 @@ def mission_analysis(ac, perf) -> dict:
 
 # ====================================================================== WEIGHTS (Raymer, класс II)
 
-def weight_analysis(ac, aero, n_ult: float, perf) -> dict:
+def weight_analysis(ac, aero, n_ult: float, perf, vd_kt: float = 0.0) -> dict:
     """Статистические массы агрегатов (Raymer, Aircraft Design, гл. 15). Расчёт в фунтах/футах."""
     w = ac.weights
     method = w.method
@@ -332,9 +332,13 @@ def weight_analysis(ac, aero, n_ult: float, perf) -> dict:
         c["electrical"] = 12.57 * (c["fuel_system"] + c["avionics"]) ** 0.51
         c["furnishings"] = max(0.0582 * Wdg - 65, 0)
     comp = {k: v * LB for k, v in c.items()}
+    if ac.fuselage.tail_type == "twin_boom":          # хвостовые балки (проектировочный расчёт трубы)
+        from .tail_arm import boom_sizing
+        vd = vd_kt if vd_kt > 0 else 1.4 * ac.operations.vmo_kt
+        comp["tail_booms"] = boom_sizing(ac, aero.pf, vd, n_ult / 1.5)["mass_total_kg"]
     total = sum(comp.values())
     return {"method": method, "n_ultimate": n_ult, "components_kg": comp, "empty_mass_estimate_kg": total,
             "oew_input_kg": ac.mass.oew, "difference_pct": 100 * (total / ac.mass.oew - 1),
             "structure_kg": sum(comp.get(k, 0) for k in ("wing", "htail", "vtail", "fuselage", "main_gear",
-                                                         "nose_gear", "nacelles")),
+                                                         "nose_gear", "nacelles", "tail_booms")),
             "wing_mass_input_kg": ac.structure.wing_mass}

@@ -135,7 +135,7 @@ class FlightDynamics:
         cg = (ac.mass.cg_fwd + ac.mass.cg_aft) / 2 if cg is None else cg
         h_n = st["neutral_point_mac"] + (aero.h_ac(M) - 0.25)
         SM = h_n - cg
-        at_ = tail_lift_slope(ac.htail)
+        at_ = st["tail_lift_slope"]
         eta = ac.htail.efficiency
         VH = st["VH"]
         lt_c = ac.htail.arm / c

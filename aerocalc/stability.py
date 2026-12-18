@@ -13,8 +13,15 @@ _KF_X = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
 _KF_Y = [0.0036, 0.006, 0.0105, 0.017, 0.027, 0.041]
 
 
-def tail_lift_slope(t) -> float:
-    A = t.aspect_ratio
+def htail_aspect_ratio(ac) -> float:
+    """Удлинение ГО; в двухбалочной схеме с ГО между балками размах ГО = расстояние между балками."""
+    if ac.fuselage.tail_type == "twin_boom" and ac.tail_booms.htail_between_booms:
+        return ac.tail_booms.spacing_m**2 / ac.htail.area
+    return ac.htail.aspect_ratio
+
+
+def tail_lift_slope(t, aspect_ratio: float | None = None) -> float:
+    A = t.aspect_ratio if aspect_ratio is None else aspect_ratio
     sw = math.radians(t.sweep_c4_deg)
     return 2 * math.pi * A / (2 + math.sqrt(4 + A**2 * (1 + math.tan(sw) ** 2) / 0.95**2))
 
@@ -23,7 +30,7 @@ def static_stability(ac: Aircraft, aero) -> dict:
     pf = aero.pf
     S, c = ac.wing.area, pf.mac
     a = aero.cl_alpha(0.3)
-    at = tail_lift_slope(ac.htail)
+    at = tail_lift_slope(ac.htail, htail_aspect_ratio(ac))
     deda = 2 * a / (math.pi * aero.AR)
     if ac.fuselage.tail_type.upper() == "T":
         deda *= 0.8                      # ГО выше следа
@@ -55,5 +62,5 @@ def static_stability(ac: Aircraft, aero) -> dict:
         "VH": VH, "VV": VV, "fuselage_cm_alpha": cma_f,
         "static_margin_fwd": sm_fwd, "static_margin_aft": sm_aft,
         "cm_alpha_aft_cg": -a * sm_aft, "notes": notes,
-        "x_le_mac_m": pf.x_le_mac, "mac_m": c,
+        "x_le_mac_m": pf.x_le_mac, "mac_m": c, "wing_lift_slope": a, "htail_aspect_ratio": htail_aspect_ratio(ac),
     }

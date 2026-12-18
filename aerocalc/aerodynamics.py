@@ -89,6 +89,9 @@ class Aerodynamics:
         n = ac.nacelles
         if n.count > 0 and n.length > 0:
             res["nacelles"] = n.count * math.pi * n.diameter * n.length * 0.9
+        if f.tail_type == "twin_boom":
+            from .tail_arm import boom_wetted_area
+            res["tail_booms"], self._boom_len = boom_wetted_area(ac, self.pf)
         for c in self.components:
             if c["drag"]:
                 res[c["name"]] = c["wetted_area_m2"]
@@ -124,6 +127,11 @@ class Aerodynamics:
             fn = n.length / n.diameter
             comp["nacelles"] = skin_friction(rn * n.length, mach) * (1 + 0.35 / fn) * 1.3 \
                 * swet["nacelles"]
+        if "tail_booms" in swet:                  # хвостовые балки: тело вращения большого удлинения
+            lb = max(self._boom_len, 0.1)
+            fb = lb / ac.tail_booms.diameter_m
+            comp["tail_booms"] = skin_friction(rn * lb, mach) * (1 + 60 / fb**3 + fb / 400) \
+                * ac.tail_booms.interference * swet["tail_booms"]
         for c in self.components:                 # подвесные элементы / 3D-модели (Raymer, тело)
             if c["drag"] and c["length_m"] > 0:
                 f_ = max(c["fineness"], 1.5)
@@ -163,6 +171,8 @@ class Aerodynamics:
         n = self.ac.nacelles
         if n.count:
             a += n.count * math.pi * n.diameter**2 / 4
+        if f.tail_type == "twin_boom":
+            a += 2 * math.pi * self.ac.tail_booms.diameter_m**2 / 4
         return a + stores
 
     def cd_wave_supersonic(self, mach: float) -> float:

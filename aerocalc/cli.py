@@ -4,6 +4,9 @@
   aerocalc airfoil 2412 --alpha -4 0 4 8             2D CFD профиля
   aerocalc flow examples/fighter_stores.json -o flow/ 3D-обтекание: viewer.html (давление, линии тока)
   aerocalc model-info tank.stl --units mm            характеристики 3D-модели (STL/OBJ)
+  aerocalc edit uav.json htail.arm=2.6 vtail.arm=2.55 tail_booms.spacing_m=1.8 -o uav2.json
+                                                     изменить параметры (точечная нотация), с проверкой
+  aerocalc launch examples/uav_twin_boom.json -o launch/  пиростарт + хвостовое оперение
   aerocalc ansys examples/bizjet.json -o ansys/      входные файлы ANSYS Fluent / Mechanical
   aerocalc project new "Имя" --client "..." --template examples/bizjet.json
   aerocalc project list | run <id> | status <id> "в работе"
@@ -99,6 +102,97 @@ def cmd_model_info(a):
     return 0
 
 
+def _parse_value(text: str):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        low = text.strip().lower()
+        if low in ("true", "да", "yes"):
+            return True
+        if low in ("false", "нет", "no"):
+            return False
+        return text
+
+
+def edit_dict(data: dict, assignments: list[str]) -> list[tuple[str, object, object]]:
+    """Применяет присваивания вида a.b.c=значение (индексы списков — числа). Возвращает (ключ, было, стало)."""
+    changes = []
+    for asg in assignments:
+        if "=" not in asg:
+            raise ValueError(f"ожидается ключ=значение: {asg!r}")
+        key, val = asg.split("=", 1)
+        parts = key.strip().split(".")
+        node = data
+        for p_ in parts[:-1]:
+            if isinstance(node, list):
+                node = node[int(p_)]
+            else:
+                node = node.setdefault(p_, {})
+        last = parts[-1]
+        new = _parse_value(val)
+        if isinstance(node, list):
+            old = node[int(last)]
+            node[int(last)] = new
+        else:
+            old = node.get(last)
+            if isinstance(old, (int, float)) and not isinstance(old, bool) and isinstance(new, str):
+                raise ValueError(f"{key}: ожидается число, получено {val!r}")
+            node[last] = new
+        changes.append((key, old, new))
+    return changes
+
+
+def cmd_edit(a):
+    from .model import Aircraft
+    src = Path(a.aircraft)
+    data = json.loads(src.read_text(encoding="utf-8"))
+    changes = edit_dict(data, a.set)
+    ac = Aircraft.from_dict(data)          # неизвестные поля и типы — ValueError
+    warns = ac.validate()                  # грубые ошибки — ValueError
+    out = Path(a.output) if a.output else src
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for k, old, new in changes:
+        print(f"  {k}: {old} → {new}")
+    for w in warns:
+        print(f"  ! {w}")
+    if ac.fuselage.tail_type == "twin_boom" or any(k.startswith(("htail", "vtail", "tail_booms")) for k, _, _ in changes):
+        from .aerodynamics import Aerodynamics
+        from .stability import static_stability
+        aero = Aerodynamics(ac)
+        st = static_stability(ac, aero)
+        print(f"  V_ГО = {st['VH']:.3f}, V_ВО = {st['VV']:.4f}, фокус {100 * st['neutral_point_mac']:.1f} % САХ, "
+              f"запас (зад. центр.) {100 * st['static_margin_aft']:.1f} % САХ")
+        if ac.fuselage.tail_type == "twin_boom":
+            from .tail_arm import layout
+            ly = layout(ac, aero.pf)
+            print(f"  длина хвостовых балок {ly['boom_length']:.2f} м, размах ГО {ly['htail_pf'].b:.2f} м")
+    print(f"Сохранено: {out}")
+    return 0
+
+
+def cmd_launch(a):
+    from .analysis import run_analysis
+    from .model import Aircraft
+    from .report import write_report
+    ac = Aircraft.load(a.aircraft)
+    if a.type:
+        ac.launch.type = a.type
+    if ac.launch.type == "none":
+        raise ValueError("в исходных данных launch.type = none: задайте rail или ground (или --type)")
+    res = run_analysis(ac, ["aero", "stability", "tail", "launch"])
+    out = Path(a.output)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "launch.json").write_text(json.dumps(res["launch"], ensure_ascii=False, indent=1), encoding="utf-8")
+    write_report(res, out / "report.html")
+    _print_summary(res)
+    lc = res["launch"]
+    if "nominal" in lc:
+        for v in lc["nominal"]["verdict"]:
+            print(f"  → {v}")
+    print(f"\nОтчёт: {out / 'report.html'}\nДанные: {out / 'launch.json'}")
+    return 0
+
+
 def cmd_airfoil(a):
     from .panel2d import solve_airfoil
     print(f"NACA {a.code}, Re = {a.re:.2e}, M = {a.mach}")
@@ -176,6 +270,18 @@ def main(argv=None):
     s.add_argument("--units", default="m", choices=["m", "mm", "cm", "in", "ft"])
     s.set_defaults(func=cmd_model_info)
 
+    s = sub.add_parser("edit", help="изменить параметры самолёта: ключ=значение (напр. htail.arm=2.6)")
+    s.add_argument("aircraft")
+    s.add_argument("set", nargs="+", metavar="ключ=значение")
+    s.add_argument("-o", "--output", help="куда сохранить (по умолчанию — исходный файл)")
+    s.set_defaults(func=cmd_edit)
+
+    s = sub.add_parser("launch", help="расчёт пиротехнического старта (направляющая / RATO)")
+    s.add_argument("aircraft")
+    s.add_argument("-o", "--output", default="launch")
+    s.add_argument("--type", choices=["rail", "ground"], help="переопределить launch.type")
+    s.set_defaults(func=cmd_launch)
+
     s = sub.add_parser("airfoil", help="2D панельный расчёт профиля NACA 4-digit")
     s.add_argument("code")
     s.add_argument("--alpha", type=float, nargs="+", default=[-4, 0, 4, 8, 12])
@@ -207,7 +313,7 @@ def main(argv=None):
         p.error("укажите имя или id проекта")
     try:
         return a.func(a)
-    except (ValueError, FileNotFoundError) as e:
+    except (ValueError, FileNotFoundError, KeyError, IndexError) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         return 2
 

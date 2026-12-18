@@ -1,0 +1,217 @@
+{
+  "name": "UAV-T2 тактический БЛА двухбалочной схемы (демонстрационный)",
+  "description": "Беспилотник с толкающим винтом, хвостовое оперение на двух балках, пиротехнический старт с направляющей",
+  "wing": {
+    "area": 3.0,
+    "span": 5.4,
+    "taper": 0.6,
+    "sweep_c4_deg": 0.0,
+    "dihedral_deg": 4.0,
+    "twist_tip_deg": -2.0,
+    "incidence_deg": 2.0,
+    "thickness_ratio": 0.14,
+    "airfoil": "4414",
+    "airfoil_clmax": 1.5,
+    "korn_factor": 0.87,
+    "x_le_root": 0.95,
+    "exposed_fraction": 0.9,
+    "takeoff": {
+      "dCLmax": 0.35,
+      "dCD0": 0.012,
+      "dalpha0_deg": -3.0
+    },
+    "landing": {
+      "dCLmax": 0.6,
+      "dCD0": 0.03,
+      "dalpha0_deg": -6.0
+    }
+  },
+  "htail": {
+    "area": 0.55,
+    "arm": 2.3,
+    "aspect_ratio": 4.6,
+    "sweep_c4_deg": 0.0,
+    "thickness_ratio": 0.1,
+    "efficiency": 0.95
+  },
+  "vtail": {
+    "area": 0.4,
+    "arm": 2.25,
+    "aspect_ratio": 1.6,
+    "sweep_c4_deg": 20.0,
+    "thickness_ratio": 0.1
+  },
+  "fuselage": {
+    "length": 2.4,
+    "diameter": 0.42,
+    "tail_type": "twin_boom"
+  },
+  "nacelles": {
+    "count": 0,
+    "length": 0,
+    "diameter": 0
+  },
+  "propulsion": {
+    "type": "propeller",
+    "engines": 1,
+    "power_kW": 28,
+    "prop_efficiency": 0.75,
+    "prop_diameter": 0.85,
+    "bsfc_kg_per_kWh": 0.36
+  },
+  "mass": {
+    "mtow": 180,
+    "mlw": 180,
+    "oew": 120,
+    "max_fuel": 30,
+    "max_payload": 35,
+    "seats": 0,
+    "cg_fwd": 0.18,
+    "cg_aft": 0.3
+  },
+  "operations": {
+    "certification": "CS-23",
+    "cruise_tas_kt": 75,
+    "cruise_altitude_m": 3000,
+    "vmo_kt": 100,
+    "field_elevation_m": 0,
+    "runway_mu": 0.04,
+    "brake_mu": 0.35,
+    "wing_height_m": 0.5,
+    "reserve_fuel_fraction": 0.15,
+    "climb_fuel_fraction": 0.04,
+    "misc_drag_fraction": 0.35,
+    "stall_warning_margin": 1.07,
+    "aircraft_class": "I"
+  },
+  "structure": {
+    "material": {
+      "name": "Al 2024-T3",
+      "E": 72400000000.0,
+      "G": 27600000000.0,
+      "nu": 0.33,
+      "rho": 2780,
+      "sigma_ult": 483000000.0,
+      "sigma_yield": 345000000.0
+    },
+    "front_spar": 0.15,
+    "rear_spar": 0.65,
+    "box_height_factor": 0.9,
+    "skin_t_root": 0.0008,
+    "skin_t_tip": 0.0005,
+    "web_t_root": 0.001,
+    "web_t_tip": 0.0006,
+    "stringer_factor": 1.3,
+    "stringer_pitch": 0.04,
+    "elastic_axis": 0.4,
+    "wing_mass": 16,
+    "fuel_span_fraction": 0.5,
+    "point_masses": [],
+    "safety_factor": 1.5,
+    "n_elements": 30,
+    "spar_cap_area_root": 6e-05,
+    "spar_cap_area_tip": 1.5e-05
+  },
+  "meta": {
+    "company": "AeroCalc Engineering",
+    "client": "Заказчик БЛА (демо)",
+    "project": "UAV-T2 эскизный проект",
+    "engineer": "Инженер-расчётчик",
+    "revision": "A",
+    "notes": "Демонстрационные данные"
+  },
+  "requirements": {
+    "takeoff_ground_roll_m": 0,
+    "landing_ground_roll_m": 200,
+    "ceiling_m": 4500,
+    "combat_weight_fraction": 1.0
+  },
+  "mission": {
+    "name": "Патрулирование, 6 ч",
+    "payload_kg": 30,
+    "segments": [
+      {
+        "type": "warmup_takeoff"
+      },
+      {
+        "type": "climb"
+      },
+      {
+        "type": "cruise",
+        "distance_km": 150
+      },
+      {
+        "type": "loiter",
+        "minutes": 360
+      },
+      {
+        "type": "cruise",
+        "distance_km": 150
+      },
+      {
+        "type": "descent"
+      },
+      {
+        "type": "landing"
+      },
+      {
+        "type": "reserve",
+        "minutes": 30
+      }
+    ]
+  },
+  "fatigue": {
+    "spectrum": "general",
+    "design_life_hours": 3000,
+    "scatter_factor": 4.0,
+    "kt": 3.0
+  },
+  "weights": {
+    "method": "general",
+    "engine_dry_mass_kg": 14,
+    "avionics_mass_kg": 12,
+    "crew": 0,
+    "gear_length_m": 0.3,
+    "fuel_tanks": 1
+  },
+  "tail_booms": {
+    "spacing_m": 1.6,
+    "diameter_m": 0.1,
+    "x_start_m": 0,
+    "z_offset_m": -0.02,
+    "htail_between_booms": true,
+    "twin_fins": true,
+    "material_density": 1600,
+    "material_E": 120000000000.0,
+    "sigma_allow": 350000000.0,
+    "min_wall_m": 0.0012,
+    "interference": 1.1
+  },
+  "launch": {
+    "type": "rail",
+    "launch_mass_kg": 0,
+    "rail_length_m": 3.0,
+    "rail_angle_deg": 15,
+    "rail_friction": 0.05,
+    "rail_height_m": 1.6,
+    "mount_incidence_deg": 2.0,
+    "booster_count": 1,
+    "booster_thrust_N": 5000,
+    "booster_burn_s": 1.2,
+    "thrust_profile": "regressive",
+    "booster_angle_deg": 12,
+    "thrust_line_offset_m": 0.0,
+    "booster_case_mass_kg": 4.5,
+    "propellant_mass_kg": 0,
+    "isp_s": 220,
+    "jettison_delay_s": 0.3,
+    "engine_on": true,
+    "engine_offset_m": 0.0,
+    "autopilot": true,
+    "pitch_hold_deg": 0,
+    "elevator_max_deg": 20,
+    "n_max_allow": 15,
+    "min_speed_factor": 1.1,
+    "sim_time_s": 8
+  }
+}

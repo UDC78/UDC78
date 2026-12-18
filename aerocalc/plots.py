@@ -499,9 +499,94 @@ def departure(r):
     return fig
 
 
+def tail_study(r):
+    st = r["tail"]["study"]
+    rows = st["rows"]
+    arm = [x["htail_arm_m"] for x in rows]
+    boom = "boom_mass_kg" in rows[0]
+    fig, ax = _fig("Выбор плеча оперения: запас устойчивости, V_ГО" + (", масса балок" if boom else ""))
+    ax.plot(arm, [100 * x["static_margin_aft"] for x in rows], label="Запас (задн. центр.), % САХ")
+    ax.plot(arm, [100 * x["VH"] for x in rows], label="V_ГО ×100")
+    ax.axvline(r["tail"]["htail_arm_m"], color="#999", ls=":", label="текущее плечо")
+    ax.axhline(5, color="red", lw=0.8, ls="--")
+    ax.set_xlabel("Плечо ГО, м")
+    if boom:
+        ax2 = ax.twinx()
+        ax2.plot(arm, [x["boom_mass_kg"] for x in rows], color=C[2], ls="--", label="Масса балок, кг")
+        ax2.set_ylabel("Масса балок, кг", color=C[2])
+        ax2.grid(False)
+        ax2.legend(fontsize=7, loc="lower right")
+    ax.legend(fontsize=7, loc="upper left")
+    return fig
+
+
+def launch_history(r):
+    n = r["launch"]["nominal"]
+    h = n["history"]
+    fig, axs = plt.subplots(2, 2, figsize=(7.6, 5.4), sharex=True)
+    fig.suptitle("Пиростарт: переходный процесс", x=0.02, ha="left", fontsize=10, fontweight="bold")
+    t = h["t"]
+    vs = n["VS_takeoff_kt"] * 0.514444
+    axs[0, 0].plot(t, h["V"], label="V, м/с")
+    axs[0, 0].axhline(vs, color="red", lw=0.8, ls="--", label="VS")
+    axs[0, 0].axhline(n["V_safe_kt"] * 0.514444, color="#e8743b", lw=0.8, ls=":", label="k·VS")
+    axs[0, 0].legend(fontsize=7)
+    axs[0, 1].plot(t, h["nx"], label="nx")
+    axs[0, 1].plot(t, h["nz"], label="nz")
+    axs[0, 1].legend(fontsize=7)
+    axs[1, 0].plot(t, h["theta"], label="θ, °")
+    axs[1, 0].plot(t, h["alpha"], label="α, °")
+    axs[1, 0].plot(t, h["gamma"], label="θтр, °")
+    axs[1, 0].axhline(n["alpha_stall_deg"], color="red", lw=0.8, ls="--")
+    axs[1, 0].legend(fontsize=7)
+    axs[1, 1].plot(t, np.array(h["Tb"]) / 1000, label="Ускорители, кН")
+    axs[1, 1].plot(t, np.array(h["Te"]) / 1000, label="Маршевый, кН")
+    axs[1, 1].plot(t, h["de"], label="δв, °")
+    axs[1, 1].legend(fontsize=7)
+    for a in axs[1]:
+        a.set_xlabel("t, с")
+    fig.tight_layout()
+    return fig
+
+
+def launch_trajectory(r):
+    lc = r["launch"]
+    fig, ax = _fig("Траектория старта (длина направляющей: исходная и варианты смещения тяги)")
+    h = lc["nominal"]["history"]
+    ax.plot(h["x"], h["z"], lw=2, label="расчётный вариант")
+    tb = lc["nominal"]["burnout"]
+    ax.plot([tb["x_m"]], [tb["h_m"]], "o", color=C[1], label="выгорание ускорителя")
+    p = lc["params"]
+    g = np.radians(p["rail_angle_deg"])
+    L = p["rail_length_m"]
+    x0, z0 = h["x"][0], h["z"][0]
+    ax.plot([x0, x0 + L * np.cos(g)], [z0, z0 + L * np.sin(g)], color="k", lw=3, label="направляющая")
+    ax.set_xlabel("x, м")
+    ax.set_ylabel("H, м")
+    ax.set_ylim(bottom=0)
+    ax.legend(fontsize=7)
+    return fig
+
+
+def launch_sensitivity(r):
+    sn = r["launch"]["sensitivity"]["rows"]
+    e = [1000 * x["offset_m"] for x in sn]
+    fig, ax = _fig("Смещение линии тяги ускорителя от ЦМ")
+    ax.plot(e, [x["theta_dev_ap_deg"] for x in sn], "o-", label="Δθ с автопилотом")
+    ax.plot(e, [x["theta_dev_free_deg"] for x in sn], "s--", label="Δθ без автопилота")
+    ax.plot(e, [x["alpha_max_ap_deg"] for x in sn], "^-", label="α max с автопилотом")
+    ax.axhline(r["launch"]["nominal"]["alpha_stall_deg"], color="red", lw=0.8, ls="--", label="α сваливания")
+    ax.set_xlabel("Смещение, мм (+ — кабрирующий момент)")
+    ax.set_ylabel("°")
+    ax.legend(fontsize=7)
+    return fig
+
+
 ALL = [("flow", airfoil_flow), ("flow", pressure_map), ("flow", spanwise_load), ("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
        ("stall", spanwise_stall), ("performance", thrust_curves), ("performance", envelope),
        ("performance", climb), ("performance", payload_range), ("loads", vn),
        ("structures", wing_structure), ("structures", modes), ("propulsion", engine_deck), ("maneuver", ps_map), ("maneuver", doghouse),
        ("design", constraint), ("design", mission), ("design", weights), ("flutter", flutter_vg),
-       ("fatigue", crack), ("dynamics", roots), ("dynamics", dyn_responses), ("dynamics", departure)]
+       ("fatigue", crack), ("dynamics", roots), ("dynamics", dyn_responses), ("dynamics", departure),
+       ("tail", tail_study), ("launch", launch_history), ("launch", launch_trajectory),
+       ("launch", launch_sensitivity)]

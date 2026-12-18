@@ -14,7 +14,7 @@ import numpy as np
 
 from .flow3d import flow_analysis
 
-KIND_RU = {"wing": "крыло", "htail": "ГО", "vtail": "киль", "body": "фюзеляж/тело",
+KIND_RU = {"wing": "крыло", "htail": "ГО", "vtail": "киль", "body": "фюзеляж/тело", "boom": "балка",
            "nacelle": "гондола", "store": "подвесной элемент", "visual": "3D-модель"}
 
 
@@ -61,9 +61,28 @@ def viewer_payload(ac, flow: dict, max_faces_visual: int = 60000) -> dict:
         md.pop("_orig")
     pf = fm.aero.pf
     return {"title": ac.name, "ref": fm.ref, "warnings": flow["warnings"], "meshes": meshes, "cases": cases,
-            "cp_range": [lo, hi],
+            "cp_range": [lo, hi], "design": design_payload(ac, fm.aero),
             "info": {"S": pf.S, "b": pf.b, "mac": pf.mac, "airfoil": ac.wing.airfoil,
                      "certification": ac.operations.certification}}
+
+
+def design_payload(ac, aero) -> dict:
+    """Данные для редактора плеча оперения в просмотрщике (пересчёт устойчивости в браузере)."""
+    from .stability import static_stability
+    from .tail_arm import boom_sizing, is_twin_boom
+    st = static_stability(ac, aero)
+    d = {"ac": ac.to_dict(), "tail_type": ac.fuselage.tail_type, "twin": is_twin_boom(ac),
+         "between": bool(ac.tail_booms.htail_between_booms), "twin_fins": bool(ac.tail_booms.twin_fins),
+         "S": ac.wing.area, "c": st["mac_m"], "b": ac.wing.span, "h_ac": st["wing_ac_mac"],
+         "a": st["wing_lift_slope"], "deda": st["downwash_gradient"], "cma_f": st["fuselage_cm_alpha"],
+         "eta": ac.htail.efficiency, "sweep_h": ac.htail.sweep_c4_deg, "AR_h": st["htail_aspect_ratio"],
+         "cg_fwd": ac.mass.cg_fwd, "cg_aft": ac.mass.cg_aft, "Sh": ac.htail.area, "Sv": ac.vtail.area,
+         "lh": ac.htail.arm, "lv": ac.vtail.arm, "sp": ac.tail_booms.spacing_m,
+         "x_split": ac.wing.x_le_root + aero.pf.cr, "boom_mpm": 0.0}
+    if d["twin"]:
+        bs = boom_sizing(ac, aero.pf, 1.4 * ac.operations.vmo_kt, 3.8)
+        d["boom_mpm"] = bs["mass_total_kg"] / max(bs["length_m"], 1e-6)
+    return d
 
 
 def build_viewer_html(payload: dict) -> str:
@@ -107,6 +126,9 @@ border-radius:10px;padding:10px 12px;font-size:12px}
 .mesh-item{display:flex;align-items:center;gap:6px}.mesh-item small{color:#93a1b8}
 #help{position:absolute;right:18px;top:14px;color:#93a1b8;font-size:12px;text-align:right;
 background:rgba(20,28,42,.7);padding:6px 10px;border-radius:8px}
+.sl{display:grid;grid-template-columns:1fr 60px;gap:0 6px;align-items:center;margin:4px 0}
+.sl input[type=range]{grid-column:1/3;width:100%}.sl b{text-align:right;font-weight:600}
+.bad{color:#ff7a7a}.okc{color:#7ee0a1}.note{color:#93a1b8;font-size:11px;margin-top:4px}
 #nogl{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:16px}
 </style></head><body>
 <canvas id="gl"></canvas><div id="nogl">Браузер не поддерживает WebGL — откройте файл в Chrome, Edge, Firefox или Safari.</div>
@@ -122,6 +144,7 @@ background:rgba(20,28,42,.7);padding:6px 10px;border-radius:8px}
  <label><input type="checkbox" id="anim" checked> Анимация потока (частицы)</label>
  <label><input type="checkbox" id="wire"> Сетка панелей</label>
  <label><input type="checkbox" id="mirror"> Только правая половина</label>
+ <h2>Плечо оперения (редактор)</h2><div id="design"></div>
  <h2>Элементы</h2><div id="meshes"></div>
  <h2>Своя 3D-модель (STL/OBJ)</h2>
  <div class="row"><input type="file" id="file" accept=".stl,.obj" style="max-width:100%"></div>
@@ -191,7 +214,7 @@ function buf(data,target=gl.ARRAY_BUFFER){const b=gl.createBuffer();gl.bindBuffe
 function attr(p,name,b,size){const l=gl.getAttribLocation(p,name);if(l<0)return;gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,size,gl.FLOAT,false,0,0);}
 function off(p,name){const l=gl.getAttribLocation(p,name);if(l>=0)gl.disableVertexAttribArray(l);}
 // ---------- сетки
-const PALETTE={wing:[.78,.81,.86],htail:[.78,.81,.86],vtail:[.74,.77,.83],body:[.82,.84,.88],nacelle:[.66,.69,.75],store:[.86,.78,.55],visual:[.62,.78,.70]};
+const PALETTE={boom:[.70,.74,.80],wing:[.78,.81,.86],htail:[.78,.81,.86],vtail:[.74,.77,.83],body:[.82,.84,.88],nacelle:[.66,.69,.75],store:[.86,.78,.55],visual:[.62,.78,.70]};
 function normals(P,I){const N=new Float32Array(P.length);for(let f=0;f<I.length;f+=3){const a=I[f]*3,b=I[f+1]*3,c=I[f+2]*3;
  const u=[P[b]-P[a],P[b+1]-P[a+1],P[b+2]-P[a+2]],v=[P[c]-P[a],P[c+1]-P[a+1],P[c+2]-P[a+2]],n=cross(u,v);
  for(const k of [a,b,c]){N[k]+=n[0];N[k+1]+=n[1];N[k+2]+=n[2];}}return N;}
@@ -199,7 +222,7 @@ function edges(I){const set=new Set(),out=[];for(let f=0;f<I.length;f+=3)for(let
  const k=a*4294967296+b;if(!set.has(k)){set.add(k);out.push(a,b);}}return new Uint32Array(out);}
 const meshes=[];
 function addMesh(m,P,I,cps){const o={name:m.name,kind:m.kind,kind_ru:m.kind_ru,visible:true,n:I.length,user:!!m.user};
- o.pb=buf(P);o.nb=buf(normals(P,I));o.ib=buf(I,gl.ELEMENT_ARRAY_BUFFER);o.P=P;o.I=I;
+ o.pb=buf(P);o.nb=buf(normals(P,I));o.P0=P.slice();o.ib=buf(I,gl.ELEMENT_ARRAY_BUFFER);o.P=P;o.I=I;
  o.sb=buf(new Float32Array(P.length/3));o.cps=cps||[];o.hasCp=false;meshes.push(o);return o;}
 D.meshes.forEach((m,i)=>addMesh(m,dec(m.pos,Float32Array),dec(m.idx,Uint32Array),D.cases.map(c=>c.cp[i])));
 // bbox
@@ -247,6 +270,80 @@ function meshList(){const box=$("#meshes");box.innerHTML="";meshes.forEach((m,i)
  l.querySelector("input").onchange=e=>{m.visible=e.target.checked;};
  if(m.user)l.querySelector("button").onclick=ev=>{ev.preventDefault();meshes.splice(i,1);meshList();};box.appendChild(l);});}
 meshList();
+
+// ---------- редактор плеча оперения: геометрия и устойчивость пересчитываются в браузере
+const DS=D.design;
+const ED={lh:DS.lh,lv:DS.lv,Sh:DS.Sh,sp:DS.sp,link:true};
+function bb(m){let a=1e9,b=-1e9;for(let i=0;i<m.P0.length;i+=3){a=Math.min(a,m.P0[i]);b=Math.max(b,m.P0[i]);}return[a,b];}
+const G0={};
+for(const m of meshes){if(m.user)continue;const [a,b]=bb(m);
+ if(m.kind==="htail")G0.h=[a,b];if(m.kind==="vtail"&&!G0.v)G0.v=[a,b];if(m.kind==="boom"&&!G0.boom)G0.boom=[a,b];}
+function tailSlope(A,sw){const t=Math.tan(sw*Math.PI/180);return 2*Math.PI*A/(2+Math.sqrt(4+A*A*(1+t*t)/0.9025));}
+function stab(){const ARh=DS.twin&&DS.between?ED.sp*ED.sp/ED.Sh:DS.AR_h,at=tailSlope(ARh,DS.sweep_h);
+ const VH=ED.Sh*ED.lh/(DS.S*DS.c),VV=DS.Sv*ED.lv/(DS.S*DS.b);
+ const hn=DS.h_ac+DS.eta*VH*at/DS.a*(1-DS.deda)-DS.cma_f/DS.a;
+ return{VH,VV,hn,smA:hn-DS.cg_aft,smF:hn-DS.cg_fwd,ARh};}
+function setPos(m,P){gl.bindBuffer(gl.ARRAY_BUFFER,m.pb);gl.bufferData(gl.ARRAY_BUFFER,P,gl.STATIC_DRAW);
+ gl.bindBuffer(gl.ARRAY_BUFFER,m.nb);gl.bufferData(gl.ARRAY_BUFFER,normals(P,m.I),gl.STATIC_DRAW);m.P=P;}
+function applyGeom(){const dH=ED.lh-DS.lh,dV=ED.lv-DS.lv,dsp=(ED.sp-DS.sp)/2;let endShift=0;
+ const tt=DS.tail_type;
+ // ГО
+ let hScaleX=1,hScaleY=1,hShift=dH;
+ if(DS.twin&&DS.between){hScaleY=ED.sp/DS.sp;hScaleX=(ED.Sh/ED.sp)/(DS.Sh/DS.sp);}
+ else{hScaleX=hScaleY=Math.sqrt(ED.Sh/DS.Sh);}
+ if(tt==="T")hShift=dV;
+ let hEnd=0;
+ if(G0.h){const c0=G0.h[1]-G0.h[0],c1=c0*hScaleX,x0=G0.h[0]-0.25*(c1-c0)+hShift;hEnd=x0+c1-G0.h[1];}
+ const vEnd=dV;
+ endShift=Math.max(hEnd,vEnd);
+ for(const m of meshes){if(m.user)continue;const P0=m.P0,P=new Float32Array(P0.length);P.set(P0);
+  if(m.kind==="htail"&&G0.h){const c0=G0.h[1]-G0.h[0],x0=G0.h[0]-0.25*(c0*hScaleX-c0)+hShift;
+   for(let i=0;i<P.length;i+=3){P[i]=x0+(P0[i]-G0.h[0])*hScaleX;P[i+1]=P0[i+1]*hScaleY;}}
+  else if(m.kind==="vtail"){for(let i=0;i<P.length;i+=3){P[i]=P0[i]+dV;if(DS.twin&&DS.twin_fins)P[i+1]=P0[i+1]+Math.sign(P0[i+1])*dsp;}}
+  else if(m.kind==="boom"&&G0.boom){const xs=G0.boom[0],L0=G0.boom[1]-xs,k=(L0+endShift)/L0;
+   for(let i=0;i<P.length;i+=3){P[i]=xs+(P0[i]-xs)*k;P[i+1]=P0[i+1]+(m.name.includes("лев")?-dsp:dsp);}}
+  else if(m.kind==="body"&&!DS.twin&&m.name==="Фюзеляж"){const xs=DS.x_split;let L=-1e9;for(let i=0;i<P0.length;i+=3)L=Math.max(L,P0[i]);
+   const k=(L-xs+Math.max(dH,dV))/(L-xs);for(let i=0;i<P.length;i+=3)if(P0[i]>xs)P[i]=xs+(P0[i]-xs)*k;}
+  else continue;
+  setPos(m,P);}
+ return G0.boom?(G0.boom[1]-G0.boom[0]+endShift):0;}
+function slider(key,label,min,max,step,unit){const d=document.createElement("div");d.className="sl";
+ d.innerHTML=`<span>${label}</span><b id="v_${key}"></b><input type="range" id="r_${key}" min="${min}" max="${max}" step="${step}" value="${ED[key]}">`;
+ $("#design").appendChild(d);const r=d.querySelector("input");
+ r.oninput=()=>{const old=ED[key];ED[key]=+r.value;
+  if(ED.link&&key==="lh"){ED.lv=Math.max(ED.lv+(ED.lh-old),0.1);$("#r_lv").value=ED.lv;}
+  if(ED.link&&key==="lv"){ED.lh=Math.max(ED.lh+(ED.lv-old),0.1);$("#r_lh").value=ED.lh;}
+  update();};}
+const rr=(x,k0,k1)=>[+(x*k0).toFixed(2),+(x*k1).toFixed(2)];
+slider("lh","Плечо ГО, м",...rr(DS.lh,0.5,1.8),0.01);
+slider("lv","Плечо ВО, м",...rr(DS.lv,0.5,1.8),0.01);
+slider("Sh","Площадь ГО, м²",...rr(DS.Sh,0.5,1.8),0.005);
+if(DS.twin)slider("sp","Расстояние между балками, м",...rr(DS.sp,0.5,1.8),0.01);
+(function(){const l=document.createElement("label");l.innerHTML=`<input type="checkbox" id="link" checked> Менять плечи ГО и ВО вместе`;
+ $("#design").appendChild(l);l.querySelector("input").onchange=e=>{ED.link=e.target.checked;};
+ const k=document.createElement("div");k.className="kv";k.id="dres";k.style.marginTop="6px";$("#design").appendChild(k);
+ const row=document.createElement("div");row.className="row";row.style.marginTop="6px";
+ row.innerHTML=`<button id="dl">Скачать JSON</button><button id="rst">Сброс</button>`;$("#design").appendChild(row);
+ const n=document.createElement("div");n.className="note";n.id="dnote";$("#design").appendChild(n);})();
+function update(){for(const k of ["lh","lv","Sh","sp"]){const e=$("#v_"+k);if(e)e.textContent=ED[k].toFixed(k==="Sh"?3:2);}
+ const L=applyGeom(),s=stab();const cls=v=>v<0.05?"bad":"okc";
+ let h=`<span>V_ГО / V_ВО</span><span>${s.VH.toFixed(3)} / ${s.VV.toFixed(4)}</span>
+ <span>Фокус, % САХ</span><span>${(100*s.hn).toFixed(1)}</span>
+ <span>Запас (зад. центр.)</span><span class="${cls(s.smA)}">${(100*s.smA).toFixed(1)} %</span>
+ <span>Запас (пер. центр.)</span><span>${(100*s.smF).toFixed(1)} %</span>`;
+ if(DS.twin)h+=`<span>Удлинение ГО</span><span>${s.ARh.toFixed(2)}</span><span>Длина балки</span><span>${L.toFixed(2)} м</span>
+ <span>Масса балок ≈</span><span>${(DS.boom_mpm*L).toFixed(1)} кг</span>`;
+ $("#dres").innerHTML=h;
+ const changed=Math.abs(ED.lh-DS.lh)+Math.abs(ED.lv-DS.lv)+Math.abs(ED.Sh-DS.Sh)+Math.abs(ED.sp-DS.sp)>1e-6;
+ $("#dnote").textContent=changed?"Геометрия изменена. Cp и линии тока показаны для исходной геометрии — скачайте JSON и пересчитайте: aerocalc analyze файл.json":
+  "Двигайте ползунки: оперение и "+(DS.twin?"балки":"хвостовая часть фюзеляжа")+" перестраиваются, устойчивость пересчитывается.";}
+$("#dl").onclick=()=>{const a=JSON.parse(JSON.stringify(DS.ac));a.htail.arm=+ED.lh.toFixed(3);a.vtail.arm=+ED.lv.toFixed(3);
+ a.htail.area=+ED.Sh.toFixed(4);if(DS.twin){a.tail_booms.spacing_m=+ED.sp.toFixed(3);}
+ else a.htail.aspect_ratio=DS.AR_h;
+ const bl=new Blob([JSON.stringify(a,null,2)],{type:"application/json"}),u=URL.createObjectURL(bl),e=document.createElement("a");
+ e.href=u;e.download=(a.name||"aircraft").replace(/[^\wа-яА-ЯёЁ-]+/g,"_")+"_edit.json";e.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
+$("#rst").onclick=()=>{Object.assign(ED,{lh:DS.lh,lv:DS.lv,Sh:DS.Sh,sp:DS.sp});for(const k of ["lh","lv","Sh","sp"]){const r=$("#r_"+k);if(r)r.value=ED[k];}update();};
+update();
 // легенда
 (function(){const c=$("#leg"),x=c.getContext("2d"),g=x.createLinearGradient(0,0,220,0);
  [[0,"#1a389e"],[.25,"#458ced"],[.5,"#eef0f2"],[.75,"#f58c52"],[1,"#b3141f"]].forEach(([o,cc])=>g.addColorStop(o,cc));x.fillStyle=g;x.fillRect(0,0,220,14);

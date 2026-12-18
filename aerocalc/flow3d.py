@@ -21,7 +21,7 @@ import numpy as np
 
 from .atmosphere import isa
 from .geometry import Planform, naca4_camber
-from .mesh import Mesh, aircraft_meshes, components_meshes, tail_planform
+from .mesh import Mesh, aircraft_meshes, components_meshes
 from .panel2d import airfoil_basis, alpha_for_cl, karman_tsien
 
 FOUR_PI = 4 * math.pi
@@ -267,15 +267,15 @@ class FlowModel:
         self.lat = Lattice()
         z_w = _plane_z(wing)
         self.lat.add("wing", pf, ac.wing.airfoil, pf.x_le_root, z_w, ac.wing.incidence_deg, 28, 4)
-        hpf = tail_planform(ac.htail)
-        x_h = float(ht.vertices[:, 0].min())
+        hpf = ht.meta["pf"]
+        x_h = float(ht.meta["x0"])
         hcode = _code_from(ht)
         hpf.x_le_root = 0.0
         self.lat.add("htail", hpf, hcode, x_h, _plane_z(ht), 0.0, 14, 3)
         self.lat.build(max(pf.b, ac.fuselage.length))
         # тела для панельного метода
         self.body_idx = [i for i, m in enumerate(self.meshes)
-                         if m.kind in ("body", "nacelle") or (m.kind == "store" and _flow_flag(m))]
+                         if m.kind in ("body", "nacelle", "boom") or (m.kind == "store" and _flow_flag(m))]
         total = sum(len(self.meshes[i].faces) for i in self.body_idx) or 1
         self.coarse = []
         for i in self.body_idx:
@@ -322,7 +322,7 @@ class FlowModel:
                     sweep = math.radians(self.ac.vtail.sweep_c4_deg)
                 else:
                     st = strips["wing" if m.kind == "wing" else "htail"]
-                    pf = self.aero.pf if m.kind == "wing" else tail_planform(self.ac.htail)
+                    pf = self.aero.pf if m.kind == "wing" else m.meta["pf"]
                     half = st["y"] >= 0
                     eta_cl = (st["y"][half] / pf.semi, st["cl"][half])
                     sweep = pf.sweep(0.25)

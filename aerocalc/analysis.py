@@ -42,7 +42,7 @@ def jsonable(o):
 
 
 ALL_MODULES = ["aero", "airfoil", "flow", "propulsion", "performance", "maneuver", "design", "stall",
-               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics"]
+               "loads", "structures", "aeroelastic", "fatigue", "stability", "dynamics", "tail", "launch"]
 
 
 def run_analysis(ac: Aircraft, modules=None) -> dict:
@@ -97,7 +97,7 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
     if "design" in mods:
         res["design"] = {"constraint": constraint_analysis(ac, aero, perf),
                          "mission": mission_analysis(ac, perf),
-                         "weights": weight_analysis(ac, aero, vn["n_ultimate"], perf)}
+                         "weights": weight_analysis(ac, aero, vn["n_ultimate"], perf, vn["speeds_kt"]["VD"])}
     if mods & {"loads", "structures", "fatigue"}:
         res["loads"] = vn
     fem = None
@@ -108,11 +108,19 @@ def run_analysis(ac: Aircraft, modules=None) -> dict:
         res["flutter"] = flutter_analysis(ac, aero, vn["speeds_kt"]["VD"])
     if "fatigue" in mods:
         res["fatigue"] = fatigue_analysis(ac, fem, vn)
-    stab = static_stability(ac, aero) if mods & {"stability", "dynamics"} else None
+    stab = static_stability(ac, aero) if mods & {"stability", "dynamics", "launch"} else None
     if "stability" in mods:
         res["stability"] = stab
     if "dynamics" in mods:
         res["dynamics"] = analyze_dynamics(ac, aero, stab)
+    if "tail" in mods:
+        from .tail_arm import tail_analysis
+        res["tail"] = tail_analysis(ac, aero, vn)
+        if "booms" in res["tail"]:
+            res["warnings"] = res["warnings"] + res["tail"]["booms"]["notes"]
+    if "launch" in mods and ac.launch.type != "none":
+        from .launch import launch_analysis
+        res["launch"] = launch_analysis(ac, aero, perf, stab)
     res["summary"] = _summary(res)
     res["meta"]["runtime_s"] = time.time() - t0
     return jsonable(res)
@@ -178,8 +186,13 @@ def _sum_maneuver(m):
 
 def _sum_design(d):
     ms = d["mission"]
-    kind = "Радиус действия" if ms["result_kind"] == "radius" else "Дальность (задача)"
-    return {f"{kind}, км": ms["result_km"],
+    if ms["result_kind"] is None:
+        first = {"Боевая задача (фикс. профиль)": f"{'выполнима' if ms['feasible'] else 'НЕ выполнима'}, "
+                 f"топливо {ms['fuel_used_kg']:.0f} из {ms['fuel_loaded_kg']:.0f} кг, {ms['block_time_h']:.1f} ч"}
+    else:
+        kind = "Радиус действия" if ms["result_kind"] == "radius" else "Дальность (задача)"
+        first = {f"{kind}, км": ms["result_km"]}
+    return {**first,
             "Масса пустого: оценка класса II, отклонение %": d["weights"]["difference_pct"],
             "Требования (диаграмма ограничений)": "выполнены" if d["constraint"]["all_ok"] else "НЕ все выполнены"}
 
@@ -198,6 +211,27 @@ def _sum_dynamics(dy):
             "Нужна САУ/ЭДСУ на режимах": ", ".join(sas) if sas else "нет"}
 
 
+def _sum_tail(t):
+    out = {"Плечо ГО / ВО, м": f"{t['htail_arm_m']:.2f} / {t['vtail_arm_m']:.2f}"}
+    if "booms" in t:
+        b = t["booms"]
+        out["Хвостовые балки: масса, кг / f изгиба, Гц"] = f"{b['mass_total_kg']:.1f} / {b['f_bending_hz']:.1f}"
+    return out
+
+
+def _sum_launch(lc):
+    if "ground" in lc:
+        g = lc["ground"]
+        return {"Разбег с ускорителями / без, м": f"{g['ground_roll_rato_m']:.0f} / {g['ground_roll_normal_m']:.0f}"}
+    n = lc["nominal"]
+    out = {"Пиростарт": "обеспечен" if n["ok"] else "НЕ обеспечен",
+           "Пиростарт: V схода / к выгоранию, kt": f"{n['rail_exit']['V_kt']:.0f} / {n['burnout']['V_kt']:.0f}",
+           "Пиростарт: nx max": n["n_x_max"]}
+    if lc["required"]["found"]:
+        out["Потребная тяга ускорителей, Н"] = lc["required"]["thrust_N"]
+    return out
+
+
 _SUMMARY_EXTRA = [
     ("maneuver", _sum_maneuver),
     ("design", _sum_design),
@@ -206,4 +240,6 @@ _SUMMARY_EXTRA = [
     ("fatigue", lambda f: {"Безопасный ресурс, ч": f["safe_life_h"],
                            "Интервал осмотров (рост трещины), ч": f["crack"]["inspection_interval_h"]}),
     ("dynamics", _sum_dynamics),
+    ("tail", _sum_tail),
+    ("launch", _sum_launch),
 ]

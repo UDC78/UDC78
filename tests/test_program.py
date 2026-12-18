@@ -261,3 +261,139 @@ def test_project_embeds_models(tmp_path):
     ac = Aircraft.load(tmp_path / m["id"] / "aircraft.json")
     from aerocalc.aerodynamics import Aerodynamics
     assert len(Aerodynamics(ac).components) == 3
+
+
+# ---------------------------------------------------------------- двухбалочная схема и пиростарт
+
+@pytest.fixture(scope="module")
+def uav():
+    return run_analysis(Aircraft.load(EX / "uav_twin_boom.json"))
+
+
+def test_uav_twin_boom_results(uav):
+    assert "tail" in uav and "launch" in uav
+    b = uav["tail"]["booms"]
+    assert 0.5 < b["mass_total_kg"] < 15
+    assert b["htail_rotation_deg"] <= 1.5 + 1e-6          # стенка подобрана по жёсткости
+    assert b["f_bending_hz"] > 5
+    assert "tail_booms" in uav["aero"]["cd0_breakdown"]
+    assert "tail_booms" in uav["design"]["weights"]["components_kg"]
+    json.dumps(uav)
+    html_ = build_html(uav)
+    assert "Хвостовые балки" in html_ and "Пиротехнический старт" in html_
+
+
+def test_twin_boom_meshes():
+    from aerocalc.mesh import aircraft_meshes
+    ac = Aircraft.load(EX / "uav_twin_boom.json")
+    ms = aircraft_meshes(ac)
+    kinds = [m.kind for m in ms]
+    assert kinds.count("boom") == 2 and kinds.count("vtail") == 2 and kinds.count("htail") == 1
+    ht = next(m for m in ms if m.kind == "htail")
+    span = ht.vertices[:, 1].max() - ht.vertices[:, 1].min()
+    assert span == pytest.approx(ac.tail_booms.spacing_m, rel=0.02)
+    booms = [m for m in ms if m.kind == "boom"]
+    ys = sorted(float(m.vertices[:, 1].mean()) for m in booms)
+    assert ys[1] - ys[0] == pytest.approx(ac.tail_booms.spacing_m, rel=0.02)
+
+
+def test_tail_arm_study_monotonic(uav):
+    rows = uav["tail"]["study"]["rows"]
+    sm = [r["static_margin_aft"] for r in rows]
+    mass = [r["boom_mass_kg"] for r in rows]
+    assert all(b > a for a, b in zip(sm, sm[1:]))
+    assert all(b > a for a, b in zip(mass, mass[1:]))
+
+
+def test_longer_arm_moves_tail_aft():
+    from aerocalc.aerodynamics import Aerodynamics
+    from aerocalc.tail_arm import layout
+    ac = Aircraft.load(EX / "uav_twin_boom.json")
+    aero = Aerodynamics(ac)
+    l1 = layout(ac, aero.pf)
+    ac.htail.arm += 0.5
+    ac.vtail.arm += 0.5
+    l2 = layout(ac, aero.pf)
+    assert l2["x_htail_le"] - l1["x_htail_le"] == pytest.approx(0.5)
+    assert l2["boom_length"] - l1["boom_length"] == pytest.approx(0.5, abs=0.01)
+
+
+def test_launch_physics():
+    from aerocalc.aerodynamics import Aerodynamics
+    from aerocalc.launch import LaunchSim, booster_thrust, propellant_mass
+    from aerocalc.performance import Performance
+    from aerocalc.units import G0
+    ac = Aircraft.load(EX / "uav_twin_boom.json")
+    lc = ac.launch
+    # профиль тяги: средняя тяга равна заданной
+    import numpy as np
+    for prof in ("flat", "progressive", "regressive"):
+        lc.thrust_profile = prof
+        t = np.linspace(0, lc.booster_burn_s, 2001)
+        avg = np.trapezoid([booster_thrust(lc, x) for x in t], t) / lc.booster_burn_s
+        assert avg == pytest.approx(lc.booster_thrust_N * lc.booster_count, rel=1e-3)
+    assert propellant_mass(lc) == pytest.approx(lc.booster_thrust_N * lc.booster_burn_s / (lc.isp_s * G0))
+    lc.thrust_profile = "flat"
+    aero = Aerodynamics(ac)
+    perf = Performance(ac, aero)
+    r = LaunchSim(ac, aero, perf).run()
+    h = r["history"]
+    # на направляющей скорость растёт, nx ≈ (T + Tдв)/(m g) − трение
+    m0 = r["launch_mass_kg"]
+    assert r["n_x_max"] == pytest.approx((lc.booster_thrust_N + perf.thrust(0, 0)) / (m0 * G0), rel=0.15)
+    burn = [v for t_, v in zip(h["t"], h["V"]) if t_ <= lc.booster_burn_s]
+    assert all(b >= a - 1e-9 for a, b in zip(burn, burn[1:]))
+    assert r["ok"] and not r["crashed"]
+    assert r["burnout"]["V_kt"] > r["V_safe_kt"]
+    # без ускорителя старт невозможен
+    lc.booster_thrust_N = 1.0
+    assert not LaunchSim(ac, aero, perf).run()["ok"]
+
+
+def test_launch_required_thrust_and_offset(uav):
+    lc = uav["launch"]
+    req = lc["required"]
+    assert req["found"]
+    m = lc["nominal"]["launch_mass_kg"] * 9.80665
+    assert 0.5 * m < req["thrust_N"] < lc["params"]["booster_thrust_N"] * lc["params"]["booster_count"]
+    rows = lc["sensitivity"]["rows"]
+    mid = next(r for r in rows if abs(r["offset_m"]) < 1e-9)
+    edge = max(rows, key=lambda r: r["offset_m"])
+    # смещение линии тяги увеличивает отклонение по тангажу
+    assert edge["theta_dev_ap_deg"] > mid["theta_dev_ap_deg"]
+    # длинная направляющая — выше скорость схода
+    v = [x["V_exit_kt"] for x in lc["rail_study"]]
+    assert all(b >= a for a, b in zip(v, v[1:]))
+
+
+def test_ground_rato_shortens_roll():
+    from aerocalc.aerodynamics import Aerodynamics
+    from aerocalc.launch import ground_rato
+    from aerocalc.performance import Performance
+    ac = Aircraft.load(EX / "uav_twin_boom.json")
+    aero = Aerodynamics(ac)
+    g = ground_rato(ac, aero, Performance(ac, aero))
+    assert g["ground_roll_rato_m"] < g["ground_roll_normal_m"]
+
+
+def test_cli_edit(tmp_path, capsys):
+    from aerocalc.cli import main
+    out = tmp_path / "e.json"
+    assert main(["edit", str(EX / "uav_twin_boom.json"), "htail.arm=2.8", "tail_booms.spacing_m=1.9",
+                 "launch.autopilot=false", "-o", str(out)]) == 0
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert d["htail"]["arm"] == 2.8 and d["tail_booms"]["spacing_m"] == 1.9 and d["launch"]["autopilot"] is False
+    assert "V_ГО" in capsys.readouterr().out
+    assert main(["edit", str(out), "htail.armm=3"]) == 2           # неизвестное поле
+    assert main(["edit", str(out), "htail.arm=abc"]) == 2          # не число
+    assert main(["edit", str(out), "tail_booms.spacing_m=50"]) == 2  # шире размаха
+    assert json.loads(out.read_text(encoding="utf-8"))["htail"]["arm"] == 2.8   # файл не испорчен
+
+
+def test_viewer_design_editor(tmp_path):
+    from aerocalc.viewer import write_viewer
+    ac = Aircraft.load(EX / "uav_twin_boom.json")
+    p = tmp_path / "v.html"
+    write_viewer(ac, p, n_lines=10)
+    t = p.read_text(encoding="utf-8")
+    assert '"design"' in t and "Скачать JSON" in t and '"twin":true' in t

@@ -5,6 +5,7 @@
   GET  /api/examples                      — список шаблонов самолётов
   POST /api/analyze[?format=html]         — тело: JSON самолёта → результаты/отчёт
   POST /api/flow[?alpha=4&alpha=8]        — тело: JSON самолёта → 3D-просмотр обтекания (HTML)
+  POST /api/launch                        — тело: JSON самолёта → расчёт пиростарта и оперения
   POST /api/model-info?format=stl&units=mm — тело: 3D-модель (base64 в поле data) → характеристики
   3D-модели в блоке components передаются только в поле data (base64), пути к файлам запрещены.
   GET  /api/projects                      — список проектов
@@ -94,6 +95,13 @@ class Handler(BaseHTTPRequestHandler):
                 alphas = [float(x) for x in q.get("alpha", [])][:4] or None
                 fl = flow_analysis(ac, alphas=alphas)
                 return self._send(200, build_viewer_html(viewer_payload(ac, fl)), "text/html; charset=utf-8")
+            if method == "POST" and parts == ["api", "launch"]:
+                ac = _aircraft_from_body(self._body())
+                if ac.launch.type == "none":
+                    return self._send(400, {"error": "launch.type = none: задайте rail или ground"})
+                res = run_analysis(ac, ["aero", "stability", "tail", "launch"])
+                return self._send(200, {"summary": res["summary"], "warnings": res["warnings"],
+                                        "tail": res["tail"], "launch": res["launch"]})
             if method == "POST" and parts == ["api", "model-info"]:
                 from .mesh import load_mesh_base64
                 b = self._body()

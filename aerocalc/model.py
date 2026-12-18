@@ -49,9 +49,58 @@ class Tail:
 class Fuselage:
     length: float = 8.0
     diameter: float = 1.2
-    tail_type: str = "conventional"    # conventional | T
+    tail_type: str = "conventional"    # conventional | T | twin_boom (две хвостовые балки)
     max_area: float = 0.0              # м², макс. площадь поперечного сечения (0 — оценка)
     wave_drag_efficiency: float = 2.0  # E_WD: 1 — тело Сирса–Хаака, ~1.8–2.2 истребители
+
+
+@dataclass
+class TailBooms:
+    """Двухбалочная схема (fuselage.tail_type = "twin_boom"): балки от крыла к оперению.
+    Плечо оперения редактируется полями htail.arm / vtail.arm (от фокуса крыла до фокуса оперения),
+    балки удлиняются автоматически."""
+    spacing_m: float = 2.0             # расстояние между осями балок (= размах ГО между балками)
+    diameter_m: float = 0.12
+    x_start_m: float = 0.0             # 0 — от передней кромки крыла в сечении балки
+    z_offset_m: float = 0.0            # смещение осей балок по высоте от плоскости крыла
+    htail_between_booms: bool = True   # ГО между балками (размах ГО = spacing_m)
+    twin_fins: bool = True             # два киля на концах балок (площадь vtail делится пополам)
+    material_density: float = 1600.0  # кг/м³ (углепластик; Al — 2780)
+    material_E: float = 70e9           # Па
+    sigma_allow: float = 350e6         # Па, допускаемое (разрушающее) напряжение
+    min_wall_m: float = 0.001
+    interference: float = 1.1          # Q для сопротивления балок
+
+
+@dataclass
+class Launch:
+    """Пиротехнический (ракетный) старт: с направляющей (rail; длина 0 — безразбежный, ZLL)
+    или ускорители при разбеге (ground, RATO/JATO)."""
+    type: str = "none"                 # none | rail | ground
+    launch_mass_kg: float = 0.0        # 0 — MTOW (без ускорителей)
+    rail_length_m: float = 3.0
+    rail_angle_deg: float = 15.0
+    rail_friction: float = 0.05
+    rail_height_m: float = 1.5         # высота среза направляющей над землёй
+    mount_incidence_deg: float = 0.0   # угол установки самолёта на направляющей (к её оси)
+    booster_count: int = 1
+    booster_thrust_N: float = 0.0      # средняя тяга одного ускорителя
+    booster_burn_s: float = 1.0
+    thrust_profile: str = "flat"       # flat | progressive | regressive
+    booster_angle_deg: float = 10.0    # наклон тяги к оси самолёта (+ — вверх)
+    thrust_line_offset_m: float = 0.0  # расстояние линии тяги от ЦМ; + — кабрирующий момент
+    booster_case_mass_kg: float = 0.0  # корпус (сбрасывается после выгорания)
+    propellant_mass_kg: float = 0.0    # 0 — по удельному импульсу
+    isp_s: float = 220.0               # удельный импульс твёрдого топлива
+    jettison_delay_s: float = 0.3
+    engine_on: bool = True             # маршевый двигатель на максимале во время старта
+    engine_offset_m: float = 0.0       # смещение линии тяги маршевого двигателя (+ — кабрирование)
+    autopilot: bool = True             # удержание угла тангажа рулём высоты
+    pitch_hold_deg: float = 0.0        # 0 — угол направляющей
+    elevator_max_deg: float = 20.0
+    n_max_allow: float = 15.0          # допустимая продольная перегрузка (оборудование, конструкция)
+    min_speed_factor: float = 1.1      # безопасная скорость = k·VS (взлётная конфигурация)
+    sim_time_s: float = 8.0
 
 
 @dataclass
@@ -280,6 +329,8 @@ class Aircraft:
     mission: Mission = field(default_factory=Mission)
     fatigue: Fatigue = field(default_factory=Fatigue)
     weights: Weights = field(default_factory=Weights)
+    tail_booms: TailBooms = field(default_factory=TailBooms)
+    launch: Launch = field(default_factory=Launch)
     components: list[Component] = field(default_factory=list)
     meta: Meta = field(default_factory=Meta)
 
@@ -323,6 +374,26 @@ class Aircraft:
             err.append("operations.certification: CS-23 | CS-25 | MIL")
         if self.operations.certification == "MIL" and self.operations.n_limit_pos <= 0:
             err.append("для MIL задайте operations.n_limit_pos")
+        if self.fuselage.tail_type not in ("conventional", "T", "twin_boom"):
+            err.append("fuselage.tail_type: conventional | T | twin_boom")
+        tb = self.tail_booms
+        if self.fuselage.tail_type == "twin_boom":
+            if not 0 < tb.spacing_m < w.span:
+                err.append("tail_booms.spacing_m должно быть > 0 и меньше размаха крыла")
+            if not tb.diameter_m > 0:
+                err.append("tail_booms.diameter_m должно быть > 0")
+        if self.htail.arm <= 0 or self.vtail.arm <= 0:
+            err.append("htail.arm и vtail.arm (плечи оперения) должны быть > 0")
+        L = self.launch
+        if L.type not in ("none", "rail", "ground"):
+            err.append("launch.type: none | rail | ground")
+        if L.type != "none":
+            if L.booster_thrust_N <= 0 or L.booster_burn_s <= 0 or L.booster_count < 1:
+                err.append("launch: задайте booster_thrust_N > 0, booster_burn_s > 0, booster_count ≥ 1")
+            if L.thrust_profile not in ("flat", "progressive", "regressive"):
+                err.append("launch.thrust_profile: flat | progressive | regressive")
+            if L.type == "rail" and not (L.rail_length_m >= 0 and 0 <= L.rail_angle_deg < 80):
+                err.append("launch: rail_length_m ≥ 0, rail_angle_deg 0…80")
         for i, c in enumerate(self.components):
             if c.kind not in ("store", "body", "visual"):
                 err.append(f"components[{i}].kind: store | body | visual")

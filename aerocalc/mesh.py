@@ -338,7 +338,7 @@ def lifting_surface(pf: Planform, code: str, x0=0.0, z0=0.0, incidence_deg=0.0, 
     up.append(True)
     F = np.vstack([F, [[tip0 + k, cidx, tip0 + k + 1] for k in range(npts - 1)]])
     m = Mesh(V, F, name, kind, {"eta": np.array(eta), "xc": np.array(xc), "upper": np.array(up),
-                                "code": code})
+                                "code": code, "pf": pf, "x0": x0, "z0": z0})
     upf = np.array(up)[m.faces].all(1)                 # нормали наружу: у граней верхней поверхности n_z > 0
     if upf.any() and m.face_normals()[upf, 2].mean() < 0:
         m.faces = m.faces[:, ::-1].copy()
@@ -416,6 +416,13 @@ def aircraft_meshes(ac, aero=None, detail: int = 1) -> list[Mesh]:
                            name="Крыло", kind="wing")]
     x_ac = pf.x_ac
     tail_code = f"00{max(int(round(100 * ac.htail.thickness_ratio)), 4):02d}"
+    v_code = f"00{max(int(round(100 * ac.vtail.thickness_ratio)), 4):02d}"
+    if f.tail_type == "twin_boom":
+        out += _twin_boom_meshes(ac, pf, z_wing, tail_code, v_code, ns, na)
+        out.append(body_of_revolution(0.0, fuselage_radius(f, fighter), f.length, 34 * detail, 26,
+                                      name="Фюзеляж", kind="body"))
+        out += _nacelle_meshes(ac, pf, z_wing, f, R, None)
+        return out
     hpf = tail_planform(ac.htail)
     vpf = tail_planform(ac.vtail, 0.35)
     vpf.semi = vpf.b               # киль — одна «консоль» на полный размах
@@ -424,7 +431,6 @@ def aircraft_meshes(ac, aero=None, detail: int = 1) -> list[Mesh]:
     xv = x_ac + ac.vtail.arm - (0.25 * vpf.cr + vpf.semi * 0.45 * vpf.tan_le)
     xv = min(xv, ac.fuselage.length - vpf.cr * 0.95)
     zv = R * 0.6
-    v_code = f"00{max(int(round(100 * ac.vtail.thickness_ratio)), 4):02d}"
     out.append(lifting_surface(vpf, v_code, xv, zv, 0.0, max(ns // 2, 6), na, vertical=True,
                                name="Киль", kind="vtail", both_sides=False))
     hpf.x_le_root = 0.0
@@ -438,6 +444,43 @@ def aircraft_meshes(ac, aero=None, detail: int = 1) -> list[Mesh]:
     out.append(lifting_surface(hpf, tail_code, xh, zh, 0.0, max(ns // 2, 6), na, name="ГО", kind="htail"))
     out.append(body_of_revolution(0.0, fuselage_radius(f, fighter), f.length, 34 * detail, 26,
                                   name="Фюзеляж", kind="body"))
+    out += _nacelle_meshes(ac, pf, z_wing, f, R, xv)
+    return out
+
+
+def _twin_boom_meshes(ac, pf, z_wing, h_code, v_code, ns, na) -> list[Mesh]:
+    from .tail_arm import layout
+    lay = layout(ac, pf, z_wing)
+    tb = ac.tail_booms
+    rb = tb.diameter_m / 2
+    out = []
+    L = lay["boom_length"]
+    nose = min(3 * rb / L, 0.15)
+
+    def boom_r(xi):
+        if xi < nose:
+            return rb * math.sqrt(max(1 - (1 - xi / nose) ** 2, 0.0))
+        if xi > 0.97:
+            return rb * math.sqrt(max(1 - ((xi - 0.97) / 0.03) ** 2, 0.0))
+        return rb
+    for side, nm in ((1, "Балка (прав.)"), (-1, "Балка (лев.)")):
+        out.append(body_of_revolution(lay["x_boom_start"], boom_r, L, 30, 14, z0=lay["z_boom"],
+                                      y0=side * lay["y_boom"], name=nm, kind="boom"))
+    hpf = lay["htail_pf"]
+    out.append(lifting_surface(hpf, h_code, lay["x_htail_le"], lay["z_htail"], 0.0, max(ns // 2, 6), na,
+                               name="ГО", kind="htail"))
+    vpf = lay["fin_pf"]
+    for y in lay["fins_y"]:
+        m = lifting_surface(vpf, v_code, lay["x_fin_le"], lay["z_fin"], 0.0, max(ns // 2, 6), na,
+                            vertical=True, name="Киль" if len(lay["fins_y"]) == 1 else
+                            f"Киль ({'прав.' if y > 0 else 'лев.'})", kind="vtail", both_sides=False)
+        m.vertices[:, 1] += y
+        out.append(m)
+    return out
+
+
+def _nacelle_meshes(ac, pf, z_wing, f, R, xv) -> list[Mesh]:
+    out = []
     n = ac.nacelles
     if n.count > 0 and n.length > 0 and n.diameter > 0:
         rn = n.diameter / 2
@@ -446,7 +489,7 @@ def aircraft_meshes(ac, aero=None, detail: int = 1) -> list[Mesh]:
             if xi < 0.2:                                   # закруглённая обечайка воздухозаборника
                 return rn * math.sqrt(max(1 - (1 - xi / 0.2) ** 2, 0.0))
             return rn if xi < 0.75 else rn * (1 - 0.4 * (xi - 0.75) / 0.25)
-        rear = ac.propulsion.type in ("turbofan", "afterburning") and f.tail_type == "T"
+        rear = ac.propulsion.type in ("turbofan", "afterburning") and f.tail_type == "T" and xv is not None
         if rear:
             pos = [(xv - 0.4 * n.length, s * (R + rn * 1.25), R * 0.35) for s in (1, -1)][:n.count]
         else:
@@ -454,7 +497,6 @@ def aircraft_meshes(ac, aero=None, detail: int = 1) -> list[Mesh]:
             pos = [(pf.x_le(y) - 0.45 * n.length, y, z_wing - rn * 1.1) for y in ys]
         for i, (x, y, z) in enumerate(pos):
             m = body_of_revolution(x, nac_r, n.length, 18, 18, z0=z, y0=y, name=f"Гондола {i + 1}", kind="nacelle")
-            # открытые торцы делаем «пулями»: тело вращения уже замкнуто
             out.append(m)
     return out
 

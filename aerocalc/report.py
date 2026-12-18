@@ -23,6 +23,7 @@ RU = {
     "furnishings": "Оборудование кабины", "air_conditioning": "СКВ и ПОС", "apu": "ВСУ",
     "short_period": "Короткопериодическое", "phugoid": "Фугоидное", "dutch_roll": "Голландский шаг",
     "roll": "Крен (апериодическое)", "spiral": "Спиральное",
+    "tail_booms": "Хвостовые балки",
 }
 
 CSS = """
@@ -226,7 +227,9 @@ def build_html(r: dict) -> str:
         for n_ in sb["notes"]:
             s.append(f"<div class='warn'>{html.escape(n_)}</div>")
 
+    s.extend(_sec_tail(r))
     s.extend(_sec_dynamics(r))
+    s.extend(_sec_launch(r))
 
     s.append("<footer>Расчёт выполнен инженерными методами предварительного проектирования (ISA, панельный "
              "метод Хесса–Смита, метод дискретных вихрей, методики DATCOM/Raymer/Torenbeek/Mattingly, балочная МКЭ, V-g флаттер, "
@@ -361,6 +364,122 @@ def _sec_design(r):
     s.append(f"<p>Расчётная перегрузка (разрушающая) {w['n_ultimate']:.2f}. Масса конструкции планера "
              f"{_f(w['structure_kg'], 0)} кг.</p>")
     s.append(_figs(r, "design"))
+    return s
+
+
+def _sec_tail(r):
+    if "tail" not in r:
+        return []
+    t = r["tail"]
+    cfg = {"conventional": "нормальная", "T": "Т-образная", "twin_boom": "двухбалочная"}.get(
+        t["configuration"], t["configuration"])
+    s = [f"<h2>Хвостовое оперение: плечо и компоновка ({cfg} схема)</h2>"]
+    st = t["study"]
+    c = st["current"]
+    s.append(f"<p>Плечо ГО {t['htail_arm_m']:.2f} м, ВО {t['vtail_arm_m']:.2f} м (от фокуса крыла до фокуса "
+             f"оперения). V_ГО = {c['VH']:.3f}, V_ВО = {c['VV']:.4f}, запас устойчивости на задней центровке "
+             f"{100 * c['static_margin_aft']:.1f} % САХ. Плечо задаётся в исходных данных (htail.arm, vtail.arm), "
+             "команда <code>aerocalc edit</code> или ползунки в 3D-просмотрщике.</p>")
+    if "booms" in t:
+        b, ly = t["booms"], t["layout"]
+        s.append("<h3>Хвостовые балки</h3>")
+        s.append(_table([
+            ["Расстояние между балками, м", ly["spacing_m"]], ["Диаметр балки, мм", 1000 * ly["diameter_m"]],
+            ["Длина балки, м", b["length_m"]], ["Размах / хорда ГО, м", f"{ly['htail_span_m']:.2f} / {ly['htail_chord_m']:.3f}"],
+            ["Кили", "два, на концах балок" if ly["twin_fins"] else "один, в центре ГО"],
+            ["Высота / корневая хорда киля, м", f"{ly['fin_height_m']:.2f} / {ly['fin_root_chord_m']:.3f}"],
+            ["Скоростной напор qD, Па", b["q_D_Pa"]],
+            ["Нагрузка ГО на балку (эксплуат.), Н", b["F_htail_per_boom_N"]],
+            ["Нагрузка киля на балку, Н", b["F_fin_per_boom_N"]],
+            ["Изгибающий момент вертикальный / боковой, Н·м", f"{b['M_vertical_Nm']:.0f} / {b['M_lateral_Nm']:.0f}"],
+            ["Крутящий момент, Н·м", b["torque_Nm"]],
+            ["Толщина стенки: по прочности / по жёсткости / принятая, мм",
+             f"{1e3 * b['wall_required_m']:.2f} / {1e3 * b['wall_stiffness_m']:.2f} / {1e3 * b['wall_m']:.2f}"],
+            ["Стенку определяет", b["wall_driver"]],
+            ["Масса двух балок, кг", b["mass_total_kg"]],
+            ["Частота изгиба / кручения балки с оперением, Гц", f"{b['f_bending_hz']:.1f} / {b['f_torsion_hz']:.1f}"],
+            ["Прогиб конца / поворот ГО / закрутка балки",
+             f"{1e3 * b['tip_deflection_m']:.1f} мм / {b['htail_rotation_deg']:.2f}° / {b['boom_twist_deg']:.2f}°"],
+        ], ["Параметр", "Значение"]))
+        for n_ in b["notes"]:
+            s.append(f"<div class='warn'>{html.escape(n_)}</div>")
+    s.append("<h3>Выбор плеча оперения</h3>")
+    rows = st["rows"][::2]
+    hdr = ["Плечо ГО, м", "V_ГО", "V_ВО", "Фокус, % САХ", "Запас (зад.), % САХ", "S_ГО при исх. V_ГО, м²"]
+    data = [[x["htail_arm_m"], x["VH"], x["VV"], 100 * x["neutral_point_mac"], 100 * x["static_margin_aft"],
+             x["htail_area_for_base_VH_m2"]] + ([x["boom_mass_kg"], x["boom_f_bending_hz"]] if "boom_mass_kg" in x else [])
+            for x in rows]
+    if rows and "boom_mass_kg" in rows[0]:
+        hdr += ["Масса балок, кг", "f изгиба, Гц"]
+    s.append(_table(data, hdr))
+    s.append(_figs(r, "tail"))
+    return s
+
+
+def _sec_launch(r):
+    if "launch" not in r:
+        return []
+    lc = r["launch"]
+    p = lc["params"]
+    s = ["<h2>Пиротехнический старт</h2>"]
+    if "ground" in lc:
+        g = lc["ground"]
+        s.append("<p>Разбег с твердотопливными ускорителями (RATO).</p>")
+        s.append(_table([["Скорость отрыва, kt", g["v_lof_kt"]],
+                         ["Разбег без ускорителей, м / с", f"{g['ground_roll_normal_m']:.0f} / {g['time_normal_s']:.1f}"],
+                         ["Разбег с ускорителями, м / с", f"{g['ground_roll_rato_m']:.0f} / {g['time_rato_s']:.1f}"],
+                         ["Сокращение разбега, %", g["reduction_pct"]],
+                         ["Суммарный импульс, Н·с", g["total_impulse_Ns"]],
+                         ["Масса топлива ускорителей, кг", g["propellant_mass_kg"]]], ["Параметр", "Значение"]))
+        return s
+    n = lc["nominal"]
+    s.append(f"<p>Старт с направляющей длиной {p['rail_length_m']:.2f} м под углом {p['rail_angle_deg']:.0f}°: "
+             f"{p['booster_count']} ускоритель(я) по {p['booster_thrust_N']:.0f} Н, {p['booster_burn_s']:.2f} с, "
+             f"профиль тяги «{p['thrust_profile']}», наклон тяги {p['booster_angle_deg']:.0f}°, смещение линии тяги "
+             f"от ЦМ {1000 * p['thrust_line_offset_m']:.0f} мм; маршевый двигатель "
+             f"{'включён' if p['engine_on'] else 'выключен'}, автопилот тангажа {'включён' if p['autopilot'] else 'выключен'}. "
+             f"Итог: {_ok(n['ok'], 'старт обеспечен', 'старт НЕ обеспечен')}.</p>")
+    for v in n["verdict"]:
+        s.append(f"<div class='warn'>{html.escape(v)}</div>" if not n["ok"] or "обеспечен" not in v
+                 else f"<p>{html.escape(v)}</p>")
+    rq = lc["required"]
+    s.append(_table([
+        ["Стартовая масса (с ускорителями), кг", n["launch_mass_kg"]],
+        ["Масса топлива ускорителей, кг", n["propellant_mass_kg"]],
+        ["Суммарный импульс, Н·с", n["total_impulse_Ns"]],
+        ["VS взлётн. / безопасная скорость, kt", f"{n['VS_takeoff_kt']:.0f} / {n['V_safe_kt']:.0f}"],
+        ["Сход с направляющей: время, с / V, kt / V/VS",
+         f"{n['rail_exit']['t_s']:.2f} / {n['rail_exit']['V_kt']:.1f} / {n['rail_exit']['V_over_VS']:.2f}"],
+        ["Выгорание: V, kt / V/VS / высота, м",
+         f"{n['burnout']['V_kt']:.1f} / {n['burnout']['V_over_VS']:.2f} / {n['burnout']['h_m']:.1f}"],
+        ["Макс. продольная перегрузка nx", n["n_x_max"]],
+        ["Нормальная перегрузка nz (мин / макс)", f"{n['n_z_range'][0]:.2f} / {n['n_z_range'][1]:.2f}"],
+        ["Макс. угол атаки / угол сваливания, °", f"{n['alpha_max_deg']:.1f} / {n['alpha_stall_deg']:.1f}"],
+        ["Отклонение тангажа от заданного, °", n["theta_deviation_deg"]],
+        ["Просадка ниже точки схода, м", n["sink_below_exit_m"]],
+        ["Мин. V/VS после выгорания", n["min_V_over_VS_after_burnout"]],
+        [f"Через {n['end']['t_s']:.1f} с: V, kt / H, м / θ траект., °",
+         f"{n['end']['V_kt']:.0f} / {n['end']['h_m']:.0f} / {n['end']['gamma_deg']:.1f}"],
+        ["Потребная тяга ускорителей (V ≥ k·VS к выгоранию), Н",
+         rq["thrust_N"] if rq["found"] else "не найдена"],
+    ] + ([["Запас по тяге, %", rq["current_margin_pct"]],
+          ["Потребное топливо при Isp, кг", rq["propellant_kg"]]] if rq["found"] and "current_margin_pct" in rq else []),
+        ["Параметр", "Значение"]))
+    s.append("<h3>Влияние длины направляющей</h3>")
+    s.append(_table([[x["rail_length_m"], x["V_exit_kt"], x["sink_m"], x["alpha_max_deg"],
+                      "да" if x["ok"] else "нет"] for x in lc["rail_study"]],
+                    ["Длина, м", "V схода, kt", "Просадка, м", "α max, °", "Старт обеспечен"]))
+    sn = lc["sensitivity"]
+    rng = sn["allowed_range_ap_m"]
+    s.append("<h3>Чувствительность к смещению линии тяги ускорителя от центра масс</h3>")
+    s.append(f"<p>Допустимый диапазон смещения (с автопилотом): "
+             f"{'%.0f…%.0f мм' % (1000 * rng[0], 1000 * rng[1]) if rng else 'нет'} в исследованном интервале.</p>")
+    s.append(_table([[1000 * x["offset_m"], x["theta_dev_ap_deg"], x["alpha_max_ap_deg"], "да" if x["ok_ap"] else "нет",
+                      x["theta_dev_free_deg"], x["alpha_max_free_deg"], "да" if x["ok_free"] else "нет"]
+                     for x in sn["rows"]],
+                    ["Смещение, мм", "Δθ АП, °", "α max АП, °", "Норма АП", "Δθ без АП, °", "α max без АП, °",
+                     "Норма без АП"]))
+    s.append(_figs(r, "launch"))
     return s
 
 
