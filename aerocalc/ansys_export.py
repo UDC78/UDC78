@@ -10,20 +10,25 @@ ANSYS не запускается из программы: формируютс�
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import numpy as np
 
 from .atmosphere import isa
-from .geometry import naca4, wing_sections
+from .geometry import wing_sections
 from .model import Aircraft, cruise_speed
 from .structures import box_section
 
 
+def airfoil_file_name(code: str) -> str:
+    from .airfoils import get_airfoil
+    return re.sub(r"[^\w\-]+", "_", get_airfoil(code).name).strip("_").lower() + ".dat"
+
+
 def write_airfoil_dat(code: str, path: Path, n: int = 100):
-    x, y = naca4(code, n)
-    lines = [f"NACA {code}"] + [f"{a:.6f} {b:.6f}" for a, b in zip(x[::-1], y[::-1])]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    from .airfoils import get_airfoil
+    path.write_text(get_airfoil(code).dat_text(n), encoding="utf-8")
 
 
 def _tri_normal(a, b, c):
@@ -189,7 +194,7 @@ def export_ansys(ac: Aircraft, aero, fem: dict, outdir: str | Path) -> list[str]
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     files = []
-    p = out / f"naca{ac.wing.airfoil}.dat"
+    p = out / airfoil_file_name(ac.wing.airfoil)
     write_airfoil_dat(ac.wing.airfoil, p)
     files.append(p)
     secs, tris = wing_triangles(ac, aero)
@@ -227,7 +232,7 @@ def export_ansys(ac: Aircraft, aero, fem: dict, outdir: str | Path) -> list[str]
         "   в конце макроса для контроля. Для детальной оболочечной модели используйте\n"
         "   wing_sections_designmodeler.txt (SpaceClaim/DesignModeler) и wing_loads.csv\n"
         "   (Workbench → External Data → Force/Moment по узлам упругой оси).\n"
-        f"3. Профиль: naca{ac.wing.airfoil}.dat (формат Selig) — для 2D-расчёта в Fluent.\n"
+        f"3. Профиль: {airfoil_file_name(ac.wing.airfoil)} (формат Selig) — для 2D-расчёта в Fluent.\n"
         "4. aircraft_full.stl — поверхность всего самолёта (крыло, оперение, фюзеляж, гондолы и\n"
         "   импортированные 3D-модели из блока components) для расчёта полной компоновки во Fluent.\n"
         "   Поверхности оперения и подвесных элементов — отдельные оболочки: в Fluent Meshing\n"

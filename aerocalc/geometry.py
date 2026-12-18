@@ -1,4 +1,4 @@
-"""Геометрия: профили NACA 4-digit, планформа крыла, поверхность для CAD/CFD."""
+"""Геометрия: профили (NACA 4/5, база, файлы .dat — см. airfoils.py), планформа крыла, поверхность для CAD/CFD."""
 from __future__ import annotations
 
 import math
@@ -9,38 +9,25 @@ import numpy as np
 def _naca_params(code: str):
     code = code.strip().upper().replace("NACA", "").strip()
     if len(code) != 4 or not code.isdigit():
-        raise ValueError(f"Поддерживаются профили NACA 4-digit, получено '{code}'")
+        raise ValueError(f"ожидался профиль NACA 4-digit, получено '{code}'")
     return int(code[0]) / 100.0, int(code[1]) / 10.0, int(code[2:]) / 100.0
 
 
 def naca4_camber(code: str, x: np.ndarray):
-    """Средняя линия z_c(x) и её наклон dz/dx."""
-    m, p, _ = _naca_params(code)
-    x = np.asarray(x, float)
-    if m == 0 or p == 0:
-        return np.zeros_like(x), np.zeros_like(x)
-    zc = np.where(x < p, m / p**2 * (2 * p * x - x**2),
-                  m / (1 - p) ** 2 * ((1 - 2 * p) + 2 * p * x - x**2))
-    dz = np.where(x < p, 2 * m / p**2 * (p - x), 2 * m / (1 - p) ** 2 * (p - x))
-    return zc, dz
+    """Средняя линия z_c(x) и её наклон dz/dx — для любого профиля (NACA 4/5, база, файл .dat)."""
+    from .airfoils import get_airfoil
+    return get_airfoil(code).camber(x)
 
 
 def naca4(code: str, n: int = 80):
-    """Замкнутый контур профиля (хорда = 1), обход по часовой стрелке:
-    задняя кромка → нижняя поверхность → носок → верхняя → задняя кромка.
-    Возвращает (x, y) длиной 2n+1."""
-    _, _, t = _naca_params(code)
-    beta = np.linspace(0.0, math.pi, n + 1)
-    xc = 0.5 * (1 - np.cos(beta))
-    yt = 5 * t * (0.2969 * np.sqrt(xc) - 0.1260 * xc - 0.3516 * xc**2
-                  + 0.2843 * xc**3 - 0.1036 * xc**4)          # замкнутая задняя кромка
-    zc, dz = naca4_camber(code, xc)
-    th = np.arctan(dz)
-    xu, yu = xc - yt * np.sin(th), zc + yt * np.cos(th)
-    xl, yl = xc + yt * np.sin(th), zc - yt * np.cos(th)
-    x = np.concatenate([xl[::-1], xu[1:]])
-    y = np.concatenate([yl[::-1], yu[1:]])
-    return x, y
+    """Замкнутый контур профиля (хорда = 1), обход: задняя кромка → нижняя поверхность → носок →
+    верхняя → задняя кромка; (x, y) длиной 2n+1. Любой профиль (NACA 4/5, база, файл .dat)."""
+    from .airfoils import get_airfoil
+    return get_airfoil(code).coords(n)
+
+
+airfoil_camber = naca4_camber
+airfoil_coords = naca4
 
 
 def zero_lift_angle(code: str) -> float:

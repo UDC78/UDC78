@@ -26,7 +26,7 @@ class Wing:
     twist_tip_deg: float = -2.0        # отрицательная = аэродинамическая крутка (washout)
     incidence_deg: float = 1.5         # угол установки корневой хорды к оси фюзеляжа
     thickness_ratio: float = 0.12
-    airfoil: str = "2412"              # NACA 4-digit для панельного метода / VLM
+    airfoil: str = "2412"              # профиль: NACA 4/5 ("2412", "23012"), имя из базы ("clarky"), файл .dat
     airfoil_clmax: float = 1.6
     korn_factor: float = 0.87          # 0.87 обычный, 0.95 суперкритический профиль
     x_le_root: float = 2.3             # м от носа фюзеляжа до передней кромки корня
@@ -375,6 +375,11 @@ class Aircraft:
         with open(path, encoding="utf-8") as f:
             ac = cls.from_dict(json.load(f))
         ac._base_dir = str(Path(path).resolve().parent)      # для относительных путей 3D-моделей
+        af = ac.wing.airfoil
+        if af.lower().endswith(".dat") and not Path(af).is_absolute():
+            cand = Path(ac._base_dir) / af                 # файл профиля рядом с исходными данными
+            if cand.exists():
+                ac.wing.airfoil = str(cand)
         return ac
 
     def to_dict(self) -> dict:
@@ -389,6 +394,14 @@ class Aircraft:
         """Возвращает список предупреждений; бросает ValueError при грубых ошибках."""
         err, warn = [], []
         w, m, p = self.wing, self.mass, self.propulsion
+        try:
+            from .airfoils import get_airfoil
+            afp = get_airfoil(w.airfoil).properties()
+            if abs(afp["thickness"] - w.thickness_ratio) > 0.015:
+                warn.append(f"wing.thickness_ratio = {w.thickness_ratio:.3f}, а толщина профиля {afp['name']} — "
+                            f"{afp['thickness']:.3f}: задайте одинаково (aerocalc airfoil-use задаёт оба)")
+        except ValueError as e:
+            err.append(f"wing.airfoil: {e}")
         for name, val in [("wing.area", w.area), ("wing.span", w.span), ("mass.mtow", m.mtow),
                           ("mass.oew", m.oew), ("fuselage.length", self.fuselage.length)]:
             if not val > 0:

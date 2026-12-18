@@ -1,7 +1,12 @@
 """Командная строка AeroCalc.
 
   aerocalc analyze examples/bizjet.json -o out/      полный расчёт + HTML-отчёт + JSON + CSV
-  aerocalc airfoil 2412 --alpha -4 0 4 8             2D CFD профиля
+  aerocalc airfoil 2412 --alpha -4 0 4 8             2D CFD профиля (панельный метод)
+  aerocalc airfoil-search naca 23 --t 10 14 --re 2e5 --sort ld   поиск профилей в базе
+  aerocalc airfoil-info clarky -o prof/              геометрия, поляры Re 50k…1M, .dat
+  aerocalc airfoil-compare clarky e387 naca2412 --re 2e5 -o cmp.html
+  aerocalc airfoil-catalog -o catalog.html           интерактивный каталог (как airfoiltools)
+  aerocalc airfoil-use uav.json s1223                поставить профиль на крыло
   aerocalc flow examples/fighter_stores.json -o flow/ 3D-обтекание: viewer.html (давление, линии тока)
   aerocalc model-info tank.stl --units mm            характеристики 3D-модели (STL/OBJ)
   aerocalc edit uav.json htail.arm=2.6 vtail.arm=2.55 tail_booms.spacing_m=1.8 -o uav2.json
@@ -240,8 +245,17 @@ def cmd_launch(a):
 
 def cmd_pyro(a):
     from .pyro import PyroConfig, run_pyro
+    from .pyro.config import config_from_aircraft
     from .pyro.report import write_pyro_csv, write_pyro_report
-    cfg = PyroConfig.load(a.config)
+    raw = json.loads(Path(a.config).read_text(encoding="utf-8"))
+    if "wing" in raw:                       # полная модель самолёта → исходные данные старта по блоку launch
+        from .model import Aircraft
+        ac = Aircraft.load(a.config)
+        if ac.launch.type != "rail":
+            raise ValueError("в модели самолёта нет старта с направляющей (launch.type = rail)")
+        cfg = config_from_aircraft(ac)
+    else:
+        cfg = PyroConfig.load(a.config)
     if a.runs is not None:
         cfg.dispersion.runs = a.runs
     res = run_pyro(cfg, quick=a.quick)
@@ -293,12 +307,95 @@ def cmd_pyro_motor(a):
 
 
 def cmd_airfoil(a):
+    from .airfoils import get_airfoil
     from .panel2d import solve_airfoil
-    print(f"NACA {a.code}, Re = {a.re:.2e}, M = {a.mach}")
+    print(f"{get_airfoil(a.code).name}, Re = {a.re:.2e}, M = {a.mach} (панельный метод, невязкий)")
     print(f"{'α, °':>6} {'cl':>8} {'cm¼':>8} {'cd':>8} {'Cp min':>8} {'M крит':>7}")
     for al in a.alpha:
         r = solve_airfoil(a.code, al, a.panels, a.re, a.mach)
         print(f"{al:6.1f} {r.cl:8.4f} {r.cm_c4:8.4f} {r.cd_profile:8.5f} {r.cp_min:8.3f} {r.mach_crit:7.3f}")
+    return 0
+
+
+def cmd_airfoil_search(a):
+    from .airfoil_catalog import SORT_KEYS, ranked
+    rows = ranked(" ".join(a.query), a.t[0] / 100, a.t[1] / 100, a.camber[0] / 100, a.camber[1] / 100, a.re,
+                  a.sort, a.limit)
+    if not rows:
+        print("Ничего не найдено")
+        return 1
+    print(f"Профили (сортировка: {SORT_KEYS[a.sort][2]}; характеристики при Re = {rows[0]['re']:.0f}, Ncrit = 9)")
+    print(f"{'Имя':<16} {'t, %':>6} {'f, %':>6} {'(Cl/Cd)max':>10} {'Clmax':>6} {'Cd min':>8}  Описание")
+    for r in rows:
+        print(f"{r['name']:<16} {100 * r['thickness']:6.2f} {100 * r['camber']:6.2f} {r['ld_max']:10.1f} "
+              f"{r['cl_max']:6.2f} {r['cd_min']:8.5f}  {r['title'][:50]}")
+    return 0
+
+
+def cmd_airfoil_info(a):
+    from .airfoil_catalog import info, info_html, write
+    res = a.re or None
+    d = info(a.name, res or (5e4, 1e5, 2e5, 5e5, 1e6), a.ncrit)
+    af, pr = d["airfoil"], d["properties"]
+    print(f"\n=== {af.name} — {af.title} ===")
+    print(f"  толщина {100 * pr['thickness']:.2f} % при {100 * pr['x_thickness']:.1f} %, кривизна "
+          f"{100 * pr['camber']:.2f} % при {100 * pr['x_camber']:.1f} %, радиус носка {100 * pr['le_radius']:.2f} %")
+    print(f"  {'Re':>9} {'Clmax':>6} {'αкрит':>6} {'(Cl/Cd)max':>10} {'α':>5} {'Cd min':>8} {'α0':>6} {'Cm0':>7}")
+    for p in d["polars"]:
+        print(f"  {p['re']:9.0f} {p['cl_max']:6.3f} {p['alpha_stall_deg']:6.1f} {p['ld_max']:10.1f} "
+              f"{p['alpha_ld_max_deg']:5.1f} {p['cd_min']:8.5f} {p['alpha0_deg']:6.2f} {p['cm0']:7.3f}")
+    if a.output:
+        out = Path(a.output)
+        print("Страница профиля:", write(out / f"{af.name}.html", info_html(a.name, res or (5e4, 1e5, 2e5, 5e5, 1e6), a.ncrit)))
+        print("Координаты:", write(out / f"{af.name}.dat", af.dat_text(100)))
+    return 0
+
+
+def cmd_airfoil_compare(a):
+    from .airfoil_catalog import compare_html, write
+    print("Сравнение:", write(a.output, compare_html(a.names, a.re, a.ncrit)))
+    return 0
+
+
+def cmd_airfoil_catalog(a):
+    from .airfoil_catalog import catalog_html, write
+    print("Каталог профилей:", write(a.output, catalog_html()))
+    return 0
+
+
+def cmd_airfoil_use(a):
+    from .aerodynamics import Aerodynamics
+    from .airfoils import get_airfoil
+    from .atmosphere import isa
+    from .model import Aircraft
+    from .neuralfoil import viscous_polar
+    from .units import G0
+    src = Path(a.aircraft)
+    data = json.loads(src.read_text(encoding="utf-8"))
+    af = get_airfoil(a.name)
+    spec = a.name
+    if a.name.lower().endswith(".dat"):                     # свой файл — копия рядом с исходными данными
+        dst = (Path(a.output) if a.output else src).resolve().parent / Path(a.name).name
+        if Path(a.name).resolve() != dst:
+            dst.write_text(Path(a.name).read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+        spec = dst.name
+    w = data.setdefault("wing", {})
+    old = (w.get("airfoil"), w.get("thickness_ratio"), w.get("airfoil_clmax"))
+    w["airfoil"] = spec if spec.lower().endswith(".dat") else af.name.replace("NACA ", "")
+    w["thickness_ratio"] = round(af.properties()["thickness"], 4)
+    ac = Aircraft.from_dict(data)
+    aero = Aerodynamics(ac)
+    at = isa(0.0)
+    vs = (2 * ac.mass.mtow * G0 / (at.rho * ac.wing.area * aero.clmax("clean"))) ** 0.5
+    re = at.rho * 1.2 * vs * aero.pf.mac / at.mu
+    clmax = viscous_polar(a.name, re)["cl_max"]
+    w["airfoil_clmax"] = round(clmax, 3)
+    out = Path(a.output) if a.output else src
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"  wing.airfoil: {old[0]} → {w['airfoil']}")
+    print(f"  wing.thickness_ratio: {old[1]} → {w['thickness_ratio']}")
+    print(f"  wing.airfoil_clmax: {old[2]} → {w['airfoil_clmax']} (вязкая поляра при Re = {re:.3g})")
+    print(f"Сохранено: {out}. Пересчитайте: aerocalc analyze {out}")
     return 0
 
 
@@ -344,7 +441,22 @@ def cmd_serve(a):
     return 0
 
 
+def _safe_streams():
+    """Консоль Windows (cp866/cp1251) и exe без консоли: печать без ошибок кодировки."""
+    import os
+    for name in ("stdout", "stderr"):
+        st = getattr(sys, name)
+        if st is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+        elif hasattr(st, "reconfigure"):
+            try:
+                st.reconfigure(errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv=None):
+    _safe_streams()
     p = argparse.ArgumentParser(prog="aerocalc", description="AeroCalc — расчёт характеристик самолёта")
     p.add_argument("--version", action="version", version=f"AeroCalc {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -395,7 +507,7 @@ def main(argv=None):
     s.add_argument("--type", choices=["rail", "ground"], help="переопределить launch.type")
     s.set_defaults(func=cmd_launch)
 
-    s = sub.add_parser("pyro", help="расчёт пиротехнического старта (отдельные исходные данные)")
+    s = sub.add_parser("pyro", help="расчёт пиротехнического старта (исходные данные старта или модель самолёта)")
     s.add_argument("config")
     s.add_argument("-o", "--output", default="pyro")
     s.add_argument("--runs", type=int, help="число статистических испытаний")
@@ -413,7 +525,40 @@ def main(argv=None):
     s.add_argument("--temp", type=float, nargs="+")
     s.set_defaults(func=cmd_pyro_motor)
 
-    s = sub.add_parser("airfoil", help="2D панельный расчёт профиля NACA 4-digit")
+    s = sub.add_parser("airfoil-search", help="поиск профилей в базе (как airfoiltools): имя, толщина, кривизна")
+    s.add_argument("query", nargs="*", help="имя или слова описания: naca 23, clark, s1223")
+    s.add_argument("--t", type=float, nargs=2, default=[0, 100], metavar=("МИН", "МАКС"), help="толщина, %% хорды")
+    s.add_argument("--camber", type=float, nargs=2, default=[-10, 20], metavar=("МИН", "МАКС"), help="кривизна, %%")
+    s.add_argument("--re", type=float, default=2e5, help="Re для характеристик (50 000…1 000 000)")
+    s.add_argument("--sort", default="ld", choices=["ld", "clmax", "cdmin", "name", "thickness"])
+    s.add_argument("--limit", type=int, default=30)
+    s.set_defaults(func=cmd_airfoil_search)
+
+    s = sub.add_parser("airfoil-info", help="профиль: геометрия и вязкие поляры при нескольких Re (+ HTML, .dat)")
+    s.add_argument("name", help="NACA 4/5, имя из базы или файл .dat")
+    s.add_argument("--re", type=float, nargs="+", help="числа Рейнольдса (по умолчанию 5e4 1e5 2e5 5e5 1e6)")
+    s.add_argument("--ncrit", type=float, default=9.0)
+    s.add_argument("-o", "--output", help="папка для страницы профиля и .dat")
+    s.set_defaults(func=cmd_airfoil_info)
+
+    s = sub.add_parser("airfoil-compare", help="сравнение профилей при одном Re (HTML)")
+    s.add_argument("names", nargs="+")
+    s.add_argument("--re", type=float, default=2e5)
+    s.add_argument("--ncrit", type=float, default=9.0)
+    s.add_argument("-o", "--output", default="airfoil_compare.html")
+    s.set_defaults(func=cmd_airfoil_compare)
+
+    s = sub.add_parser("airfoil-catalog", help="интерактивный каталог профилей (HTML, работает без интернета)")
+    s.add_argument("-o", "--output", default="airfoil_catalog.html")
+    s.set_defaults(func=cmd_airfoil_catalog)
+
+    s = sub.add_parser("airfoil-use", help="поставить профиль на крыло: профиль, толщина и Clmax профиля")
+    s.add_argument("aircraft")
+    s.add_argument("name", help="NACA 4/5, имя из базы или файл .dat")
+    s.add_argument("-o", "--output", help="куда сохранить (по умолчанию — исходный файл)")
+    s.set_defaults(func=cmd_airfoil_use)
+
+    s = sub.add_parser("airfoil", help="2D панельный расчёт профиля (NACA, база, .dat), невязкий")
     s.add_argument("code")
     s.add_argument("--alpha", type=float, nargs="+", default=[-4, 0, 4, 8, 12])
     s.add_argument("--re", type=float, default=3e6)
@@ -450,4 +595,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     raise SystemExit(main())

@@ -7,6 +7,8 @@
   POST /api/flow[?alpha=4&alpha=8]        — тело: JSON самолёта → 3D-просмотр обтекания (HTML)
   POST /api/launch                        — тело: JSON самолёта → расчёт пиростарта и оперения
   POST /api/pyro[?format=html&quick=1]    — тело: исходные данные пиростарта → расчёт/отчёт
+  GET  /api/airfoils?q=naca&t_min=10&t_max=14&re=2e5&sort=ld — поиск профилей в базе
+  GET  /api/airfoils/<имя>[?format=html|dat] — геометрия и поляры профиля
   POST /api/prop-size[?d_min=0.6&d_max=1.0&n=15&rpm=5000&goal=climb] — тело: JSON самолёта → подбор диаметра винта
   POST /api/model-info?format=stl&units=mm — тело: 3D-модель (base64 в поле data) → характеристики
   3D-модели в блоке components передаются только в поле data (base64), пути к файлам запрещены.
@@ -27,22 +29,32 @@ import os
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, projects
 from .analysis import run_analysis
 from .model import Aircraft
+from .paths import examples_dir
 from .report import build_html
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+EXAMPLES = examples_dir()
 MAX_BODY = 25 * 1024 * 1024
+
+
+def _no_server_files(ac: Aircraft) -> None:
+    """Через API нельзя ссылаться на файлы сервера: 3D-модели — base64, профиль — NACA или имя из базы."""
+    for c in ac.components:
+        if c.file:
+            raise ValueError("components: через API передавайте 3D-модель в поле data (base64), не file")
+    af = ac.wing.airfoil
+    if af.lower().endswith(".dat") or "/" in af or "\\" in af:
+        raise ValueError("wing.airfoil: через API — NACA 4/5 или имя профиля из базы (GET /api/airfoils?q=...), "
+                         "не путь к файлу")
 
 
 def _aircraft_from_body(body: dict) -> Aircraft:
     ac = Aircraft.from_dict(body)
-    for c in ac.components:
-        if c.file:
-            raise ValueError("components: через API передавайте 3D-модель в поле data (base64), не file")
+    _no_server_files(ac)
     ac.validate()
     return ac
 
@@ -116,6 +128,29 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("format", [""])[0] == "html":
                     return self._send(200, build_pyro_html(res), "text/html; charset=utf-8")
                 return self._send(200, res)
+            if method == "GET" and parts == ["api", "airfoils"]:
+                from .airfoil_catalog import ranked
+
+                def fl(k, d):
+                    v = q.get(k, [""])[0]
+                    return float(v) if v else d
+                rows = ranked(q.get("q", [""])[0], fl("t_min", 0) / 100, fl("t_max", 100) / 100,
+                              fl("camber_min", -10) / 100, fl("camber_max", 20) / 100, fl("re", 2e5),
+                              q.get("sort", ["ld"])[0], int(fl("limit", 50)))
+                return self._send(200, rows)
+            if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "airfoils"]:
+                from .airfoil_catalog import info, info_html
+                from .analysis import jsonable
+                from .airfoils import get_airfoil
+                name = unquote(parts[2])
+                if name.lower().endswith(".dat") or "/" in name or "\\" in name:
+                    return self._send(400, {"error": "имя профиля из базы или NACA"})
+                if q.get("format", [""])[0] == "html":
+                    return self._send(200, info_html(name), "text/html; charset=utf-8")
+                if q.get("format", [""])[0] == "dat":
+                    return self._send(200, get_airfoil(name).dat_text(100), "text/plain; charset=utf-8")
+                d = info(name)
+                return self._send(200, jsonable({"properties": d["properties"], "polars": d["polars"]}))
             if method == "POST" and parts == ["api", "prop-size"]:
                 from .analysis import jsonable
                 from .propsize import prop_sweep
@@ -147,6 +182,8 @@ class Handler(BaseHTTPRequestHandler):
                     tpl = b.get("template")
                     if tpl:
                         tpl = EXAMPLES / f"{Path(tpl).stem}.json"
+                    if b.get("aircraft"):
+                        _no_server_files(Aircraft.from_dict(b["aircraft"]))
                     meta = projects.create_project(b["name"], b.get("client", ""), tpl,
                                                    b.get("aircraft"), self.root)
                     return self._send(201, meta)

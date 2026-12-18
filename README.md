@@ -71,6 +71,35 @@ aerocalc prop-size examples/light_aircraft.json --goal cruise   # подбор �
 скорости сваливания, распределения по крылу).
 Выборочный расчёт: `--modules aero,propulsion,propsize,performance,maneuver,design,stall,loads,structures,aeroelastic,fatigue,stability,dynamics,tail,ground,launch,pyro`.
 
+## Выбор профиля крыла (каталог как на airfoiltools)
+
+В программу встроена база из **2174 профилей** (координаты UIUC Airfoil Coordinates Database:
+NACA 4/5/6/7-серий, Eppler, Selig, Wortmann FX, Clark Y, GOE, RAF и др.) и вязкие поляры
+нейросетевой модели **NeuralFoil** (P. Sharpe, MIT; работает без XFoil и интернета).
+
+* Профиль крыла задаётся полем `wing.airfoil`: `"2412"`, `"23012"` (NACA 4/5 — аналитически),
+  имя из базы (`"clarky"`, `"e387"`, `"NACA 64-212"`, `"s1223"`) или путь к своему файлу `.dat`
+  (форматы Selig и Lednicer, путь относительно JSON).
+* В полном расчёте появляется раздел «Профиль крыла»: геометрия, вязкие поляры при Re сваливания
+  и крейсерского режима, сравнение Clmax профиля с заданным `airfoil_clmax`.
+
+```bash
+aerocalc airfoil-catalog -o out/                       # интерактивный каталог (поиск, фильтры, поляры, сравнение)
+aerocalc airfoil-search "naca 44" --t 0.10 0.14 --re 500000 --sort ld
+aerocalc airfoil-info e387 --re 100000 200000 500000 -o out/   # поляры + .dat
+aerocalc airfoil-compare clarky 2412 s1223 --re 300000 -o out/
+aerocalc airfoil-use examples/light_aircraft.json clarky       # поставить профиль на крыло
+```
+
+Каталог (`airfoil_catalog.html`) открывается в браузере без интернета: поиск по имени, фильтры
+по толщине и кривизне, сортировка по Cl/Cd max, Cl max, Cd min; поляры Cl–α, Cl–Cd, Cl/Cd–α, Cm–α
+при Re 50 000 … 1 000 000; сравнение до 6 профилей; выгрузка .dat. REST API:
+`GET /api/airfoils?q=&t_min=&t_max=&re=&sort=` и `GET /api/airfoils/<имя>[?format=dat|html]`.
+
+Точность NeuralFoil близка к XFoil (Ncrit = 9) в доотрывной области; около Clmax и для
+необычных форм ниже — такие точки отмечены низкой «уверенностью» модели. Пересобрать базу из своей
+папки .dat: `python tools/build_airfoil_db.py папка/`.
+
 ## Плечо оперения и двухбалочная схема
 
 Плечо оперения — расстояние от фокуса крыла до фокуса ГО (`htail.arm`) и ВО (`vtail.arm`).
@@ -326,6 +355,11 @@ CS-23 / CS-25 / MIL, класс самолёта по MIL-F-8785C), `structure` 
 момента, зазоры толкающего винта, влияние тянущего/толкающего винта и линии тяги на устойчивость,
 геометрию шасси (касание винтом, хвостом), импорт/экспорт STL/OBJ и геометрические характеристики сеток, а также сквозной расчёт (включая синтез ЭДСУ
 статически неустойчивого истребителя), отчёт, экспорт в ANSYS, проекты и REST API.
+
+## Сторонние данные
+
+* UIUC Airfoil Coordinates Database (University of Illinois, Applied Aerodynamics Group) — координаты профилей.
+* NeuralFoil © Peter Sharpe, лицензия MIT (`aerocalc/data/neuralfoil/LICENSE.txt`) — веса модели; код перенесён на numpy.
 
 ## Ограничения
 

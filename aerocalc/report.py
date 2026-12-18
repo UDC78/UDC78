@@ -123,8 +123,25 @@ def build_html(r: dict) -> str:
     s.append(_table([[RU.get(k, k), f"{v:.5f}", f"{100 * v / a['cd0_breakdown']['total']:.1f} %"]
                      for k, v in a["cd0_breakdown"].items()], ["Агрегат", "ΔCD0", "Доля"]))
     if "airfoil" in r:
-        pol = r["airfoil"]["polar"]
-        s.append(f"<h3>2D CFD профиля NACA {r['airfoil']['code']} (Хесс–Смит)</h3>")
+        af = r["airfoil"]
+        pol = af["polar"]
+        if "properties" in af:
+            pr = af["properties"]
+            s.append(f"<h3>Профиль крыла: {html.escape(af['name'])} ({html.escape(af['title'])})</h3>")
+            s.append(_table([
+                ["Толщина, % хорды / положение, % хорды", f"{100 * pr['thickness']:.2f} / {100 * pr['x_thickness']:.1f}"],
+                ["Кривизна, % хорды / положение, % хорды", f"{100 * pr['camber']:.2f} / {100 * pr['x_camber']:.1f}"],
+                ["Радиус носка, % хорды / толщина задней кромки, % хорды",
+                 f"{100 * pr['le_radius']:.2f} / {100 * pr['te_thickness']:.2f}"],
+            ], ["Геометрия", "Значение"]))
+            s.append("<p>Вязкие поляры — NeuralFoil (нейросеть, обученная на расчётах XFOIL, как поляры "
+                     "airfoiltools.com), Ncrit = 9, при числах Рейнольдса по САХ крыла.</p>")
+            s.append(_table([[p_["label"], f"{p_['re']:.3g}", p_["cl_max"], p_["alpha_stall_deg"], p_["ld_max"],
+                              p_["alpha_ld_max_deg"], f"{p_['cd_min']:.4f}", p_["alpha0_deg"], p_["cm0"]]
+                             for p_ in af["viscous"]],
+                            ["Режим", "Re", "Clmax", "αкрит, °", "(Cl/Cd)max", "α при (Cl/Cd)max, °", "Cd min",
+                             "α0, °", "Cm0"]))
+        s.append("<h3>2D панельный метод (Хесс–Смит, невязкий)</h3>")
         s.append(f"<p>dcl/dα = {pol['cl_alpha_per_rad']:.3f} 1/рад, α0 = {pol['alpha0_deg']:.2f}°.</p>")
         s.append(_figs(r, "airfoil"))
     s.append(_figs(r, "aero"))

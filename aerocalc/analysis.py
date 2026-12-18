@@ -81,6 +81,8 @@ def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
         res["airfoil"] = {"code": code, "polar": pol,
                           "cp_alpha4": {"x": cp_case.x.tolist(), "cp": cp_case.cp.tolist(),
                                         "upper": cp_case.upper.tolist(), **cp_case.to_dict()}}
+        res["airfoil"].update(_airfoil_viscous(ac, aero))
+        res["warnings"] = res["warnings"] + res["airfoil"]["notes"]
     if "flow" in mods:
         from .flow3d import flow_summary
         res["flow"] = flow_summary(ac, aero)
@@ -142,6 +144,37 @@ def run_analysis(ac: Aircraft, modules=None, quick: bool = False) -> dict:
     res["datasheet"] = datasheet(res, ac)
     res["meta"]["runtime_s"] = time.time() - t0
     return jsonable(res)
+
+
+def _airfoil_viscous(ac, aero) -> dict:
+    """Геометрия профиля и вязкие поляры (NeuralFoil ≈ XFOIL) при Re сваливания и крейсера."""
+    from .airfoils import get_airfoil
+    from .atmosphere import isa
+    from .model import cruise_speed
+    from .neuralfoil import viscous_polar
+    from .units import G0
+    af = get_airfoil(ac.wing.airfoil)
+    c = aero.pf.mac
+    at0 = isa(0.0)
+    vs = math.sqrt(2 * ac.mass.mtow * G0 / (at0.rho * ac.wing.area * aero.clmax("clean")))
+    re_s = at0.rho * 1.2 * vs * c / at0.mu
+    atc = isa(ac.operations.cruise_altitude_m)
+    re_c = atc.rho * cruise_speed(ac) * c / atc.mu
+    pols = [viscous_polar(ac.wing.airfoil, re) for re in (re_s, re_c)]
+    for p_, lab in zip(pols, ("взлёт/посадка (1.2·VS, H = 0)", "крейсер")):
+        p_["label"] = lab
+    notes = []
+    cl2 = pols[0]["cl_max"]
+    if abs(cl2 - ac.wing.airfoil_clmax) > 0.25:
+        notes.append(f"wing.airfoil_clmax = {ac.wing.airfoil_clmax:.2f}, а по вязкой поляре профиля {af.name} "
+                     f"при Re = {re_s:.2e} Clmax ≈ {cl2:.2f} (aerocalc airfoil-use задаёт его)")
+    if min(p_["min_confidence"] for p_ in pols) < 0.5:
+        notes.append(f"Профиль {af.name}: часть точек поляры вне области обучения нейросети (достоверность < 0.5) — "
+                     "проверьте в XFOIL/ANSYS")
+    xs = af.x
+    return {"name": af.name, "title": af.title, "properties": af.properties(),
+            "shape": {"x": xs.tolist(), "yu": af.yu.tolist(), "yl": af.yl.tolist()},
+            "re_stall": re_s, "re_cruise": re_c, "viscous": pols, "notes": notes}
 
 
 def _propulsion(ac, perf) -> dict:

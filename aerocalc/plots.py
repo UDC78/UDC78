@@ -29,7 +29,7 @@ def _fig(title):
 def airfoil_cp(r):
     a = r["airfoil"]["cp_alpha4"]
     x, cp, up = np.array(a["x"]), np.array(a["cp"]), np.array(a["upper"], bool)
-    fig, ax = _fig(f"NACA {r['airfoil']['code']}: распределение Cp, α = 4° (панельный метод)")
+    fig, ax = _fig(f"{r['airfoil'].get('name', r['airfoil']['code'])}: распределение Cp, α = 4° (панельный метод)")
     ax.plot(x[up], cp[up], label="верхняя поверхность")
     ax.plot(x[~up], cp[~up], label="нижняя поверхность")
     ax.invert_yaxis()
@@ -39,6 +39,55 @@ def airfoil_cp(r):
     ax.text(0.98, 0.05, f"cl = {a['cl']:.3f}\ncm¼ = {a['cm_c4']:.3f}\nM_крит = {a['mach_crit']:.3f}",
             transform=ax.transAxes, ha="right", va="bottom")
     return fig
+
+
+def airfoil_polars_fig(shapes: list, polars: list, title: str = ""):
+    """Как на airfoiltools: контур профиля(ей) и поляры Cl(α), Cl(Cd), Cl/Cd(α), Cm(α).
+    shapes — [(подпись, x, yu, yl)], polars — словари viscous_polar с ключом label."""
+    fig = plt.figure(figsize=(10.0, 8.4))
+    gs = fig.add_gridspec(3, 2, height_ratios=[0.55, 1, 1])
+    ax0 = fig.add_subplot(gs[0, :])
+    for i, (lab, x, yu, yl) in enumerate(shapes):
+        col = C[i % len(C)]
+        ax0.plot(x, yu, color=col, lw=1.3, label=lab)
+        ax0.plot(x, yl, color=col, lw=1.3)
+        ax0.plot(x, 0.5 * (np.asarray(yu) + np.asarray(yl)), color=col, lw=0.7, ls="--")
+    ax0.set_aspect("equal")
+    ax0.set_xlim(-0.02, 1.02)
+    ax0.set_title(title or "Профиль", loc="left", fontsize=10, fontweight="bold")
+    if len(shapes) > 1:
+        ax0.legend(fontsize=7, loc="upper right")
+    axs = [fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1]), fig.add_subplot(gs[2, 0]), fig.add_subplot(gs[2, 1])]
+    for j, p in enumerate(polars):
+        col = C[j % len(C)]
+        al, cl, cd, cm = (np.array(p[k]) for k in ("alpha_deg", "cl", "cd", "cm"))
+        good = np.array(p["confidence"]) >= 0.5
+        lab = p.get("label", f"Re = {p['re']:.0f}")
+
+        def plot(ax, xx, yy):
+            ax.plot(xx, yy, color=col, lw=1.2, label=lab)
+            if (~good).any():
+                ax.plot(np.where(good, np.nan, xx), np.where(good, np.nan, yy), color=col, lw=0, marker=".", ms=3)
+        plot(axs[0], al, cl)
+        plot(axs[1], cd, cl)
+        plot(axs[2], al, cl / cd)
+        plot(axs[3], al, cm)
+    for ax, (xl, yl) in zip(axs, (("α, °", "Cl"), ("Cd", "Cl"), ("α, °", "Cl/Cd"), ("α, °", "Cm ¼"))):
+        ax.set_xlabel(xl)
+        ax.set_ylabel(yl)
+    axs[1].set_xlim(0, min(0.06, max(max(p["cd"]) for p in polars) * 1.05))
+    axs[0].legend(fontsize=7, loc="lower right")
+    fig.text(0.01, 0.005, "Вязкие поляры: NeuralFoil (нейросеть, обученная на XFOIL), Ncrit = "
+             f"{polars[0].get('n_crit', 9):g}; точки — достоверность < 0.5", fontsize=7, color="#666")
+    fig.tight_layout()
+    return fig
+
+
+def airfoil_viscous(r):
+    a = r["airfoil"]
+    sh = a["shape"]
+    return airfoil_polars_fig([(a["name"], sh["x"], sh["yu"], sh["yl"])], a["viscous"],
+                              f"{a['name']} — {a['title']}")
 
 
 def drag_polar(r):
@@ -651,7 +700,7 @@ def launch_sensitivity(r):
     return fig
 
 
-ALL = [("flow", airfoil_flow), ("flow", pressure_map), ("flow", spanwise_load), ("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
+ALL = [("flow", airfoil_flow), ("flow", pressure_map), ("flow", spanwise_load), ("airfoil", airfoil_viscous), ("airfoil", airfoil_cp), ("aero", drag_polar), ("aero", drag_rise), ("stall", lift_curves),
        ("stall", spanwise_stall), ("performance", thrust_curves), ("performance", envelope),
        ("performance", climb), ("performance", payload_range), ("loads", vn),
        ("structures", wing_structure), ("structures", modes), ("propulsion", engine_deck), ("maneuver", ps_map), ("maneuver", doghouse),

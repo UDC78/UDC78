@@ -6,7 +6,7 @@
 МКЭ крыла, дивергенция и флаттер, усталость и живучесть, динамика полёта и управляемость
 (MIL-F-8785C, САУ), экспорт в ANSYS Fluent/Mechanical, HTML-отчёты, REST API, проекты.
 """
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 from .model import Aircraft  # noqa: E402
 
