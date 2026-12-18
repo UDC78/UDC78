@@ -71,6 +71,24 @@ aerocalc prop-size examples/light_aircraft.json --goal cruise   # подбор �
 скорости сваливания, распределения по крылу).
 Выборочный расчёт: `--modules aero,propulsion,propsize,performance,maneuver,design,stall,loads,structures,aeroelastic,fatigue,stability,dynamics,tail,ground,launch,pyro`.
 
+## Программа для Windows (exe)
+
+**Готовая сборка.** При каждом push GitHub Actions собирает программу на Windows
+(`.github/workflows/windows-exe.yml`): вкладка *Actions → Windows exe → Artifacts → AeroCalc-windows*.
+При теге `v*` (например `v2.1.0`) архив `AeroCalc-windows.zip` прикладывается к релизу.
+Распакуйте папку `AeroCalc` целиком (установка и Python не нужны):
+
+* `AeroCalc.exe` — окно программы: выбор самолёта и примеров, полный расчёт, 3D-обтекание,
+  экспорт ANSYS, подбор винта, изменение параметров, пиростарт, поиск и выбор профилей
+  (с предпросмотром формы, полярами, сравнением и установкой на крыло). Отчёты открываются в браузере.
+* `aerocalc-cli.exe` — те же команды, что `aerocalc` (например `aerocalc-cli.exe analyze самолёт.json -o out`).
+
+Примеры при первом запуске копируются в `Документы\AeroCalc\examples`, результаты — в `Документы\AeroCalc\results`.
+
+**Собрать самому:** установите Python 3.10+ и запустите `build_windows.bat`
+(или `pip install -e . pyinstaller` и `pyinstaller packaging/aerocalc.spec --noconfirm`).
+Результат — `dist\AeroCalc\`. Без сборки окно запускается командой `aerocalc-gui`.
+
 ## Выбор профиля крыла (каталог как на airfoiltools)
 
 В программу встроена база из **2174 профилей** (координаты UIUC Airfoil Coordinates Database:

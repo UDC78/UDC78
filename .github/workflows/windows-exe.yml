@@ -1,0 +1,56 @@
+name: Windows exe
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pyinstaller pytest
+
+      - name: Tests
+        run: python -m pytest -q tests/test_airfoils.py
+
+      - name: Build exe
+        run: pyinstaller packaging/aerocalc.spec --noconfirm
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          dist\AeroCalc\aerocalc-cli.exe --version
+          dist\AeroCalc\aerocalc-cli.exe analyze dist\AeroCalc\_internal\examples\light_aircraft.json -o smoke --modules aero,airfoil,propulsion --no-viewer
+          if (!(Test-Path smoke\report.html)) { exit 1 }
+          dist\AeroCalc\aerocalc-cli.exe airfoil-search clark --limit 3
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          Copy-Item README.md dist\AeroCalc\
+          Compress-Archive -Path dist\AeroCalc -DestinationPath AeroCalc-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AeroCalc-windows
+          path: dist/AeroCalc
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AeroCalc-windows.zip

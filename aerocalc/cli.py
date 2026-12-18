@@ -42,6 +42,18 @@ def _print_summary(res):
         print(f"  {k:<45} {vv}")
 
 
+def cmd_check(a):
+    from .model import Aircraft
+    ac = Aircraft.load(a.aircraft)
+    msgs = ac.validate()
+    print(f"{ac.name}: масса {ac.mass.mtow:.0f} кг, размах {ac.wing.span:.2f} м, профиль {ac.wing.airfoil}")
+    if not msgs:
+        print("Исходные данные корректны.")
+    for m in msgs:
+        print(" -", m)
+    return 0
+
+
 def cmd_analyze(a):
     from .analysis import run_analysis
     from .model import Aircraft
@@ -468,6 +480,10 @@ def main(argv=None):
     s.add_argument("--no-viewer", action="store_true", help="не строить 3D-просмотр обтекания")
     s.add_argument("--quick", action="store_true", help="быстрый полный расчёт пиростарта (≤ 40 испытаний)")
     s.set_defaults(func=cmd_analyze)
+
+    s = sub.add_parser("check", help="проверить исходные данные самолёта")
+    s.add_argument("aircraft")
+    s.set_defaults(func=cmd_check)
 
     s = sub.add_parser("flow", help="3D-обтекание: давление на элементах, линии тока, интерактивный просмотр")
     s.add_argument("aircraft")
