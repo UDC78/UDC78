@@ -240,6 +240,143 @@ def quick_summary(data: dict, base_dir=None) -> dict:
     return out
 
 
+MODEL_FACES_MAX = 60000            # больше — сохраняется упрощённая копия (панельный метод, просмотр)
+_UNIT_K = {"m": 1.0, "mm": 1e-3, "cm": 1e-2, "in": 0.0254, "ft": 0.3048}
+
+
+def _guess_units(span: float) -> str:
+    """Единицы CAD-модели по габариту в «метрах»: 1500 «м» — это почти наверняка миллиметры."""
+    if span > 400:
+        return "mm"
+    if span > 60:
+        return "cm"
+    return "m"
+
+
+def _props(m) -> dict:
+    p = m.properties(0)
+    keep = ("length_m", "wetted_area_m2", "volume_m3", "max_section_area_m2", "equivalent_diameter_m",
+            "fineness", "bbox_min", "bbox_max", "n_faces", "n_vertices", "closed")
+    return {k: (round(v, 5) if isinstance(v, float) else v) for k, v in p.items() if k in keep}
+
+
+def model_upload(app: "App", name: str, data_b64: str, aircraft_path: str | None, units: str | None) -> dict:
+    """Сохранить загруженный STL/OBJ рядом с файлом самолёта (папка models) и описать его."""
+    import base64
+    from .mesh import load_mesh, save_stl
+    raw = base64.b64decode(data_b64)
+    fn = re.sub(r"[^\w.\-]+", "_", Path(name).name) or "model.stl"
+    ext = Path(fn).suffix.lower().lstrip(".")
+    if ext not in ("stl", "obj"):
+        raise ValueError("поддерживаются файлы STL и OBJ")
+    m0 = load_mesh(raw, ext, Path(fn).stem, "m")            # проверка файла и габарит в исходных единицах
+    lo, hi = m0.bounds()
+    span = float((hi - lo).max())
+    units = units if units in _UNIT_K else _guess_units(span)
+    folder = (Path(aircraft_path).resolve().parent if aircraft_path else app.work) / "models"
+    folder.mkdir(parents=True, exist_ok=True)
+    dst = folder / fn
+    k = 2
+    while dst.exists() and dst.read_bytes() != raw:
+        dst = folder / f"{Path(fn).stem}_{k}.{ext}"
+        k += 1
+    dst.write_bytes(raw)
+    note = []
+    m = load_mesh(raw, ext, Path(fn).stem, units)
+    if len(m.faces) > MODEL_FACES_MAX:
+        simp = m.decimated(MODEL_FACES_MAX)
+        sdst = dst.with_name(dst.stem + "_simplified.stl")
+        k = _UNIT_K[units]
+        save_stl([simp.copy(vertices=simp.vertices / k)], sdst)   # в исходных единицах
+        note.append(f"модель упрощена с {len(m.faces)} до {len(simp.faces)} граней (оригинал сохранён: {dst.name})")
+        dst, m = sdst, simp
+    rel = os.path.relpath(dst, Path(aircraft_path).resolve().parent).replace("\\", "/") if aircraft_path else str(dst)
+    if units != "m":
+        note.append(f"единицы определены как «{units}» по габариту {span:.0f} — проверьте")
+    return {"file": rel, "abs": str(dst), "units": units, "name": Path(fn).stem.replace("_", " "),
+            "format": "stl" if dst.suffix.lower() == ".stl" else ext, "props": _props(m), "notes": note}
+
+
+def _component_mesh(c: dict, base_dir):
+    from .model import Aircraft
+    ac = Aircraft.from_dict({"components": [dict(c, mirror_y=False)]}, base_dir)
+    from .mesh import components_meshes
+    return components_meshes(ac)[0]
+
+
+def model_props(c: dict, base_dir) -> dict:
+    return _props(_component_mesh(c, base_dir))
+
+
+def model_place(data: dict, index: int, preset: str, base_dir) -> dict:
+    """Положение модели по шаблону: под крылом (пара), под фюзеляжем, на конце крыла, в начале координат."""
+    import numpy as np
+    from .mesh import aircraft_meshes
+    from .model import Aircraft
+    c = dict(data["components"][index])
+    c["position"] = [0.0, 0.0, 0.0]
+    m = _component_mesh(c, base_dir)
+    lo, hi = m.bounds()
+    ctr, size = (lo + hi) / 2, hi - lo
+    ac = Aircraft.from_dict({k: v for k, v in data.items() if k != "components"}, base_dir)
+    ms = {x.kind: x for x in aircraft_meshes(ac)}
+    mirror = False
+    if preset in ("wing", "tip") and "wing" in ms:
+        w = ms["wing"].vertices
+        semi = float(w[:, 1].max())
+        y0 = semi * (0.4 if preset == "wing" else 0.98)
+        sel = w[np.abs(w[:, 1] - y0) < max(0.04 * semi, 0.05)]
+        if not len(sel):
+            sel = w
+        x_le, x_te = float(sel[:, 0].min()), float(sel[:, 0].max())
+        zmin = float(sel[:, 2].min())
+        if preset == "wing":
+            target = np.array([(x_le + x_te) / 2 - 0.1 * (x_te - x_le), y0, zmin - 0.15 - size[2] / 2])
+        else:
+            target = np.array([(x_le + x_te) / 2, semi + size[1] / 2, float(sel[:, 2].mean())])
+        mirror = True
+    elif preset == "fuselage" and "body" in ms:
+        f = ms["body"].vertices
+        x_mid = float(np.median(f[:, 0]))
+        sel = f[np.abs(f[:, 0] - x_mid) < 0.1 * float(np.ptp(f[:, 0]))]
+        target = np.array([x_mid, 0.0, float(sel[:, 2].min()) - 0.1 - size[2] / 2])
+    elif preset == "nose" and "body" in ms:
+        f = ms["body"].vertices
+        target = np.array([float(f[:, 0].min()) - size[0] / 2, 0.0, float(np.median(f[:, 2]))])
+    else:
+        target = np.zeros(3)
+    pos = [round(float(v), 3) for v in target - ctr]
+    return {"position": pos, "mirror_y": mirror if preset in ("wing", "tip") else bool(c.get("mirror_y"))}
+
+
+def _b64(a, dt) -> str:
+    import base64
+    import numpy as np
+    return base64.b64encode(np.ascontiguousarray(a, dtype=dt).tobytes()).decode()
+
+
+def preview_meshes(data: dict, base_dir) -> dict:
+    """Сетки самолёта и 3D-моделей для предпросмотра в окне (float32/uint32 в base64)."""
+    from .mesh import aircraft_meshes, components_meshes
+    from .model import Aircraft
+    ac = Aircraft.from_dict(data, base_dir)
+    out, errors = [], []
+    for m in aircraft_meshes(ac):
+        out.append({"name": m.name, "kind": m.kind, "comp": -1, "v": _b64(m.vertices, "<f4"), "f": _b64(m.faces, "<u4")})
+    comps = list(ac.components)
+    ac.components = []
+    for i, c in enumerate(comps):
+        ac.components = [c]
+        try:
+            for m in components_meshes(ac):
+                m = m.decimated(20000)
+                out.append({"name": m.name, "kind": "component", "comp": i, "v": _b64(m.vertices, "<f4"),
+                            "f": _b64(m.faces, "<u4")})
+        except (OSError, ValueError) as e:
+            errors.append(f"{c.name}: {e}")
+    return {"meshes": out, "errors": errors}
+
+
 class Handler(BaseHTTPRequestHandler):
     app: App = None
     server_version = f"AeroCalc/{__version__}"
@@ -399,6 +536,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if method == "POST" and ep == "dialog":
             return self._send(200, self._dialog(self._body()))
+        # ---------------- 3D-модели
+        if method == "POST" and ep == "model-upload":
+            b = self._body()
+            return self._send(200, model_upload(app, b["name"], b["data"], b.get("path"), b.get("units")))
+        if method == "POST" and ep == "model-props":
+            b = self._body()
+            return self._send(200, model_props(b["component"], _base(b.get("path"))))
+        if method == "POST" and ep == "model-place":
+            b = self._body()
+            return self._send(200, model_place(b["data"], int(b["index"]), b["preset"], _base(b.get("path"))))
+        if method == "POST" and ep == "preview":
+            b = self._body()
+            return self._send(200, preview_meshes(b["data"], _base(b.get("path"))))
         # ---------------- профили
         if method == "GET" and ep == "airfoils":
             from .airfoil_catalog import ranked

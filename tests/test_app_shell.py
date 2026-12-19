@@ -136,3 +136,29 @@ def test_desktop_selftest(tmp_path):
     r = subprocess.run([sys.executable, "-m", "aerocalc.desktop", "--selftest", "--workdir", str(tmp_path)],
                        cwd=ROOT, capture_output=True, text=True, timeout=180)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_model_upload_place_preview(shell):
+    import base64
+    app, url = shell
+    ac_path = app.work / "up" / "plane.json"
+    ac_path.parent.mkdir(exist_ok=True)
+    shutil.copy(app.examples / "light_aircraft.json", ac_path)
+    raw = (app.examples / "models" / "drop_tank_1000l.stl").read_bytes()
+    st, r = call(url, "app/model-upload", {"name": "бак 1000 л.stl", "data": base64.b64encode(raw).decode(),
+                                           "path": str(ac_path)})
+    assert st == 200, r
+    assert r["units"] == "mm" and r["file"].startswith("models/") and (ac_path.parent / r["file"]).exists()
+    assert 4.0 < r["props"]["length_m"] < 4.6 and r["props"]["closed"]
+    data = json.loads(ac_path.read_text(encoding="utf-8"))
+    data["components"] = [{"name": "бак", "file": r["file"], "units": r["units"]}]
+    st, pl = call(url, "app/model-place", {"data": data, "index": 0, "preset": "wing", "path": str(ac_path)})
+    assert st == 200 and pl["mirror_y"] and pl["position"][1] > 1.0 and pl["position"][2] < 0
+    data["components"][0].update(pl)
+    st, pv = call(url, "app/preview", {"data": data, "path": str(ac_path)})
+    assert st == 200 and not pv["errors"]
+    assert sum(m["comp"] == 0 for m in pv["meshes"]) == 2          # модель и зеркальная копия
+    st, pr = call(url, "app/model-props", {"component": data["components"][0], "path": str(ac_path)})
+    assert st == 200 and 0.9 < pr["volume_m3"] < 1.1
+    st, e = call(url, "app/model-upload", {"name": "x.txt", "data": "AAAA", "path": str(ac_path)})
+    assert st == 400
